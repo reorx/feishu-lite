@@ -11,7 +11,7 @@ SHA256 = 'b' * 64
 
 
 class CaskReleaseTests(unittest.TestCase):
-    def render(self, version='1.2.3', sha256=SHA256, revision=REVISION):
+    def render(self, version='0.2.0', sha256=SHA256, revision=REVISION):
         return subprocess.run(
             ['bash', str(RENDER), version, sha256, revision],
             capture_output=True, text=True,
@@ -20,7 +20,7 @@ class CaskReleaseTests(unittest.TestCase):
     def test_release_pins_dmg_checksum_and_backend_commit(self):
         result = self.render()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('version "1.2.3"', result.stdout)
+        self.assertIn('version "0.2.0"', result.stdout)
         self.assertIn(f'sha256 "{SHA256}"', result.stdout)
         self.assertIn('/reorx/feishu-lite/releases/download/v#{version}/FeishuLite-#{version}.dmg', result.stdout)
         self.assertIn(f'feishu-lite.git@{REVISION}#subdirectory=backend', result.stdout)
@@ -51,6 +51,16 @@ class CaskReleaseTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
         self.assertEqual(checked.returncode, 0, checked.stderr)
+
+
+class SparkleCaskTests(unittest.TestCase):
+    def test_new_cask_leaves_backend_preparation_to_app(self):
+        result = subprocess.run(['bash', str(RENDER), '0.2.1', SHA256, REVISION], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('auto_updates true', result.stdout)
+        self.assertNotIn('postflight do', result.stdout)
+        self.assertIn('depends_on formula: "uv"', result.stdout)
+        self.assertIn('depends_on formula: "git"', result.stdout)
 
 
 if __name__ == '__main__':

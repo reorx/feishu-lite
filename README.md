@@ -45,18 +45,19 @@
 brew install --cask reorx/tap/feishu-lite
 ```
 
-运行所需的 uv、Git、Python 3.12 和后端会一起装好，安装过程需要联网。升级前先退出 FeishuLite，运行 `brew upgrade --cask feishu-lite`，完成后重新打开。卸载 FeishuLite 不会删除你的登录信息、消息和邮件缓存。
+Homebrew 会安装 uv 和 Git；首次打开 App 时会自动准备 Python 和后端，需要联网，可能需要几分钟。准备失败时检查网络后点击「重试」。卸载 FeishuLite 不会删除你的登录信息、消息和邮件缓存。
+
+### 更新
+
+在应用菜单中选择「检查更新…」。正式版也会每天检查更新，安装前由你确认；更新后 App 会自动准备匹配的后端。更新会重启 App，请先发送或保存尚未发出的草稿。
+
+旧版 v0.2.0 及更早版本没有应用内更新，需要先通过 Homebrew 或 DMG 升级一次。使用 Homebrew 更新时，先退出 App，再运行 `brew upgrade --cask --greedy feishu-lite`。
 
 ### 手动安装 DMG
 
 从[本仓库 Releases](https://github.com/reorx/feishu-lite/releases) 下载 DMG，把 FeishuLite 拖进「应用程序」。App 经过 Apple 公证。
 
-App 里不带 Python 运行环境，手动安装时还要单独装一次后端：
-
-1. 安装 [Homebrew](https://brew.sh/zh-cn/)（已有就跳过），然后在终端运行 `brew install uv git`。
-2. 在下载 DMG 的那个 Release 页面上，复制后端安装命令，粘贴到终端运行。命令里带着和这个版本对应的提交号，请复制完整的命令。
-
-还没装后端就打开 App 的话，窗口里会显示安装说明和可以复制的命令，装好后点「已安装，重新检测」。以后升级 App 时，也要运行新版本 Release 页面上的后端安装命令。
+App 不内置 Python。先安装 [Homebrew](https://brew.sh/zh-cn/)（已有就跳过），然后在终端运行 `brew install uv git`。打开 App 后会自动准备后端，以后更新也不需要手动安装后端。
 
 ## 使用
 

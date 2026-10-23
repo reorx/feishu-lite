@@ -24,7 +24,9 @@ FeishuLite 的 SwiftUI 客户端：拉起并守护 `../backend` 的 Python 后�
 
 - `IdentityMigration` 在 AppDelegate 创建模型前一次性补齐旧域偏好，不覆盖新值。数据库与 Keychain service 继续使用 FeishuChat 存储标识；不要把兼容标识当作漏改名称。
 
-- `Services/BackendSupervisor` 在 Debug 下用 `uv run --project <backend> feishu-lite-backend --port P` 拉起源码后端；Release 直接运行用户用 uv 安装的 `feishu-lite-backend`，不依赖源码目录。启动前检查依赖，缺失时显示安装引导并等待用户重新检测。端口和 token 每次启动随机生成，子进程退出后按退避重启；日志在 `~/Library/Logs/FeishuLite/backend.log`。
+- `App/UpdateController` 持有 Sparkle updater；正式版每日检查、用户确认安装，Debug 只允许手动检查，mock 不启动 updater。签名公证与 appcast 见发布指南。
+
+- `Services/BackendSupervisor` 在 Debug 下用 `uv run --project <backend> feishu-lite-backend --port P` 拉起源码后端；Release 使用 `ManagedBackend` 按 `FeishuBackendRevision` 的完整 commit 在 `Application Support/FeishuLite/Backends/` 下准备独立 uv tool 环境；成功后可离线运行，不使用全局 uv tool 后端，也不依赖源码目录。启动前检查依赖，缺失时显示安装引导并等待用户重新检测。端口和 token 每次启动随机生成，子进程退出后按退避重启；日志在 `~/Library/Logs/FeishuLite/backend.log`。
 - `Model/AppState` 管后端、一条 SSE、模块选择、全局时间、汇总 badge 与类型化通知路由；`Model/MessagesState` 管扫码、会话、隐藏偏好、草稿和滚动锚点，`Model/MailState` 管配置、凭证恢复、邮箱状态与待提醒，`MailState+Reader` 接续列表/分页/正文/显示与已读。工作区按模块重建，状态常驻；Email 已有原生配置页和收件箱阅读器。SSE 事件同步按序分派，每领域恢复任务和邮件列表任务各自合并，不为每事件创建 Task；重启取消旧工作并重置世代。
 - 邮件接续先读 `../kb/sessions/2026-10-13-email-configuration-d1.md`。`BackendClient+Mail` 提供全部 typed API，邮件错误不进入聊天登出；`MailKeychain` 以 UUID 精确查询 file-based SecItem：Release service 保持 `com.reorx.FeishuChat.mail`，`#if DEBUG` 使用 `.debug`，绝不回退/迁移另一 service；旧 Debug 缺失凭证须重新输入。自动读取一次，ready + SSE 后才注入。外部后端不自动读取/注入，写失败只保留内存；删除失败的账号 id 存 UserDefaults，重建后显式清理。测试使用假 Keychain/URLProtocol，禁止触碰真实条目。
 - 已读与通知使用 Core 的 `ViewingContext`，必须包含当前模块；只看旧选中聊天会在 Email 下误清未读。聊天已读还要求当前列表恢复完成后视口经过最新行下边缘，列表消失时作废证据；通知抑制仍只取可见会话，不取滚动位置。`AppState.updateUnread` 是唯一 `setBadge` 调用点；邮件计数来自整箱快照，离线不归零。`pendingMailRoute` 仅是待消费路由；ViewingContext 邮件目标必须来自 `mail.displayedBodyRoute`（当前渲染完成），不能用 `selectedRoute`/HTTP 成功代替。通知点击由外壳合并调用 `loadPendingMailRoute()` / `mail.openRoute()`，等待能力和邮箱身份，只消费最新目标。行为说明见 `../kb/docs/module-shell.md`。
@@ -56,6 +58,8 @@ FeishuLite 的 SwiftUI 客户端：拉起并守护 `../backend` 的 Python 后�
 make build       # xcodegen + xcodebuild Debug 构建（xcbeautify 美化输出）
 make build-release # Universal Release；默认 Developer ID 签名，需本机证书，Team 用 RELEASE_XCARGS='DEVELOPMENT_TEAM=<TeamID>' 传入
 make release-local # Universal 构建 → App 公证与票据 → DMG 签名公证（凭据见发布指南）
+make appcast     # 对最终公证 DMG 签名并用 App 公钥校验，生成 dist/appcast.xml
+make test-release # 发布、Cask 与真实 Ed25519 签名行为测试
 make dmg         # 将 Release App 打包到 dist/
 make test        # Core 单测 + App Model/Services 隔离调用测试（无 UI）
 make run         # kill 旧实例并启动已构建的 app（不触发构建）

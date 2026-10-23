@@ -5,8 +5,11 @@ options:
     macOS: "14.0"
   createIntermediateGroups: true
 
-# 第三方依赖统一在 FeishuLiteCore/Package.swift 声明，app target 传递依赖
+# Sparkle 只依赖在 App，Core 不引入更新框架。
 packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.0
   FeishuLiteCore:
     path: FeishuLiteCore
 
@@ -29,6 +32,7 @@ targets:
       - FeishuLite
     dependencies:
       - package: FeishuLiteCore
+      - package: Sparkle
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.reorx.FeishuLite
@@ -36,6 +40,12 @@ targets:
     info:
       path: FeishuLite/Info.plist
       properties:
+        SUFeedURL: https://github.com/reorx/feishu-lite/releases/latest/download/appcast.xml
+        SUPublicEDKey: TCz+pbKyLG7vMUl11WGoo/N2oa3DynhZ1p9Zy5Wt2SY=
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
+        SUAutomaticallyUpdate: false
+        SUAllowsAutomaticUpdates: false
         CFBundleDisplayName: FeishuLite
         LSApplicationCategoryType: public.app-category.social-networking
         # 后端子进程的位置，值来自 Config/Backend.xcconfig

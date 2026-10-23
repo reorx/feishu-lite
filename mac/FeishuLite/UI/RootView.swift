@@ -57,6 +57,12 @@ private struct BackendStartupView: View {
         VStack(spacing: 12) {
             if case let .dependencyMissing(tool) = state {
                 DependencyInstallationView(tool: tool, retry: retry)
+            } else if case let .preparationFailed(message) = state {
+                Label("后端准备未完成", systemImage: "exclamationmark.triangle")
+                Text(message).multilineTextAlignment(.center)
+                Text("日志：\(BackendSupervisor.logFileURL.path)")
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Button("重试", action: retry).buttonStyle(.borderedProminent)
             } else if case let .failed(message) = state {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.largeTitle)
@@ -69,7 +75,7 @@ private struct BackendStartupView: View {
                     .textSelection(.enabled)
             } else {
                 ProgressView()
-                Text("正在启动…")
+                Text(state == .preparing ? "正在准备此版本的后端，首次使用需要联网，可能需要几分钟…" : "正在启动…")
                     .foregroundStyle(.secondary)
             }
         }

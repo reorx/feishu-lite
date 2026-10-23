@@ -8,6 +8,8 @@ final class BackendSupervisor {
     enum State: Equatable {
         case stopped
         case starting
+        case preparing
+        case preparationFailed(String)
         case ready(BackendEndpoint)
         /// 起不来，退避之后会再试
         case failed(String)
@@ -33,6 +35,8 @@ final class BackendSupervisor {
     private let log = Logger(subsystem: "com.reorx.FeishuLite", category: "backend")
     private var process: Process?
     private var loop: Task<Void, Never>?
+    private var generation = UUID()
+    private let preparation = BackendPreparation()
 
     init(config: BackendConfig) {
         self.config = config
@@ -48,17 +52,41 @@ final class BackendSupervisor {
             state = .ready(external)
             return
         }
-        guard config.executablePath != nil else {
-            state = .dependencyMissing(config.usesInstalledBackend ? "feishu-lite-backend" : "uv")
+        if config.usesInstalledBackend && config.uvExecutable == nil && config.executablePath == nil {
+            state = .dependencyMissing("uv")
             return
         }
-        loop = Task { await superviseLoop() }
+        if !config.usesInstalledBackend && config.executablePath == nil {
+            state = .dependencyMissing("uv")
+            return
+        }
+        let generation = UUID()
+        self.generation = generation
+        loop = Task {
+            do {
+                if config.usesInstalledBackend {
+                    state = .preparing
+                    try await preparation.prepare(ManagedBackend(revision: config.backendRevision), uv: config.uvExecutable)
+                }
+                try Task.checkCancellation()
+                guard self.generation == generation else { return }
+                await superviseLoop()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.generation == generation else { return }
+                state = .preparationFailed(error.localizedDescription)
+                loop = nil
+            }
+        }
     }
 
     /// App 退出时调用：结束子进程并等它退出（最多 timeout 秒）。
     /// 即使这里没等到，后端也会靠 FEISHU_LITE_PARENT_PID 在 2 秒内发现 App 不在了自己退出。
     func stop(timeout: TimeInterval = 2) {
+        generation = UUID()
         loop?.cancel()
+        preparation.cancelInstaller()
         loop = nil
         state = .stopped
         guard let process, process.isRunning else { return }
@@ -176,7 +204,7 @@ final class BackendSupervisor {
             .appending(path: "Logs/FeishuLite/backend.log")
     }
 
-    private static func openLogFile(mock: Bool) throws -> FileHandle {
+    static func openLogFile(mock: Bool) throws -> FileHandle {
         let url = mock ? FileManager.default.temporaryDirectory.appending(path: "feishu-lite-mock-\(ProcessInfo.processInfo.processIdentifier).log") : logFileURL
         let manager = FileManager.default
         try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -11,7 +11,7 @@ cat <<EOF
 brew install --cask reorx/tap/feishu-lite
 \`\`\`
 
-Cask 自动安装 uv、Git 和与 App 对应的 Python 后端。升级前退出 App，运行 \`brew upgrade --cask feishu-lite\` 后重新打开。Cask 在 Release 发布后自动更新，首次发布时可能需要稍等片刻。
+Cask 安装 uv 和 Git，App 首次启动时自动准备对应版本的 Python 后端，需要联网。之后可在应用菜单中选择「检查更新…」，或等待每天的更新检查；安装由用户确认。Homebrew 也可用 \`brew upgrade --cask --greedy feishu-lite\` 更新。
 
 ## 从 FeishuChat 升级
 
@@ -28,17 +28,9 @@ FeishuLite 依赖独立的 Python 后端 **feishu-lite-backend**，其中通过 
 brew install uv git
 \`\`\`
 
-3. 安装与本版本对应的后端（升级 App 时也请执行）：
+3. 下载 DMG，将 FeishuLite 拖到 Applications 并打开。App 会自动准备 Python 3.12 和对应版本的后端，首次准备可能需要几分钟；失败后检查网络并点击「重试」。
 
-\`\`\`sh
-uv tool install --force --python 3.12 'git+https://github.com/reorx/feishu-lite.git@$revision#subdirectory=backend'
-\`\`\`
-
-uv 会自动安装 Python 3.12 和所需库。首次安装需要联网访问 GitHub 和 Python 包源，可能需要几分钟。
-
-4. 下载 DMG，将 FeishuLite 拖到 Applications，打开后用手机飞书扫码登录。
-
-如果先打开 App，缺少依赖时会显示安装说明；安装后点击「已安装，重新检测」即可，无需重启 App。使用 uv 默认安装位置（\`~/.local/bin\`），App 从 Finder 启动也能找到后端。
+已准备的后端可离线启动，应用更新不会覆盖旧版本的后端环境。无需手动执行后端安装命令。
 
 登录凭证和缓存保存在本机。FeishuLite 使用逆向网页版协议，并非飞书官方客户端。
 EOF

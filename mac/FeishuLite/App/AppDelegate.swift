@@ -4,6 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let windows = WindowManager()
     let loginItem: LoginItem
+    let updates: UpdateController
     private let mockRuntime: MockRuntime?
     let appState: AppState
 
@@ -13,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mockRuntime = mock
         if mock == nil { IdentityMigration.migrateStandardPreferences() }
         loginItem = LoginItem(disabled: mock != nil)
+        updates = UpdateController(disabled: mock != nil)
         let supervisor = BackendSupervisor(config: config)
         appState = AppState(supervisor: supervisor, notifications: mock?.notifications ?? NotificationService(),
                             windows: windows, preferences: mock?.preferences ?? .standard,

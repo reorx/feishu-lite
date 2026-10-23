@@ -10,6 +10,9 @@ revision=${3:?Usage: render-cask.sh VERSION SHA256 BACKEND_COMMIT}
 # The published 0.1.0 artifact must remain addressable by its original name.
 app_name=FeishuLite
 [[ "$version" != "0.1.0" ]] || app_name=FeishuChat
+# Historical releases retain their original install hook; new Apps own preparation.
+legacy=0
+case "$version" in 0.1.*|0.2.0) legacy=1 ;; esac
 cat <<RUBY
 cask "feishu-lite" do
   version "$version"
@@ -20,12 +23,18 @@ cask "feishu-lite" do
   desc "Lightweight Feishu chat client"
   homepage "https://github.com/reorx/feishu-lite"
 
+RUBY
+if [[ $legacy == 0 ]]; then echo '  auto_updates true'; fi
+cat <<RUBY
   depends_on macos: :sonoma
   depends_on formula: "uv"
   depends_on formula: "git"
 
   app "$app_name.app"
 
+RUBY
+if [[ $legacy == 1 ]]; then
+cat <<RUBY
   # Third-party tap Ruby hook: also runs on upgrade. Keep the Finder-visible path
   # stable even when a shell config customizes UV_TOOL_BIN_DIR.
   postflight do
@@ -36,14 +45,17 @@ cask "feishu-lite" do
                    must_succeed: true
   end
 
+RUBY
+fi
+cat <<RUBY
   caveats <<~EOS
-    The Python backend is installed for the current user using uv.
+    The app prepares its matching Python backend using uv on first launch.
     Installation and upgrades require access to GitHub and Python package sources.
     Quit both FeishuChat and FeishuLite before upgrading, then open $app_name.
     Upgrading from FeishuChat requires enabling notifications and login at startup again.
     Existing mail passwords may require Keychain authorization for the new app.
     Uninstalling the cask preserves your login, messages, mail and uv backend.
-    To remove the backend separately: uv tool uninstall feishu-lite-backend
+    App-managed backend environments are kept in ~/Library/Application Support/FeishuLite/Backends.
   EOS
 end
 RUBY

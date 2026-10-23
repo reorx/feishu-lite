@@ -15,7 +15,7 @@ FeishuLite：不依赖飞书官方客户端的轻量飞书聊天客户端（macO
 
 - Python 是由 App 启动并守护的常驻本地服务子进程，负责登录凭证、飞书通信、实时连接与重连、消息同步和 SQLite 缓存；Swift 负责界面、本地通知和 Dock 角标。后端用 FastAPI + Uvicorn，仅监听 `127.0.0.1`，App 每次启动后端分配随机端口和访问 token。
 - App 启动时拉起后端，关闭窗口后继续运行，退出 App 时终止后端；后端崩溃由 App 自动重启，App 异常退出则由后端检查父进程 PID 后自行关闭。它不注册为独立的 launchd daemon，也不会为每次聊天操作重新执行命令。
-- Debug 通过 `uv run --project <backend目录> feishu-lite-backend --port P` 运行源码；Release 直接运行用户通过 `uv tool install` 安装的后端。`feishu-lite-backend login` 是额外的终端扫码排障命令，登录完成后退出。
+- Debug 通过 `uv run --project <backend目录> feishu-lite-backend --port P` 运行源码；Release 自动通过 uv 在独立 commit 目录准备并运行匹配后端，已有环境可离线复用，失败可重试。`feishu-lite-backend login` 是额外的终端扫码排障命令，登录完成后退出。
 - 本机服务就绪与飞书在线是两回事：后端连接状态为 `logged_out` / `connecting` / `online` / `reconnecting`；未登录或凭证失效时，本机服务仍运行，等待重新登录。生命周期入口见 `backend/src/feishu_lite/main.py`、`service.py` 和 `mac/FeishuLite/Services/BackendSupervisor.swift`。
 
 ## 当前状态
@@ -36,6 +36,8 @@ Messages / Email 双模块和单邮箱阅读器已实现并完成验收：列出
 
 邮件实现的不变量：SQLite/emit 只在事件循环线程使用，IMAP/MIME 工作线程不能访问 Store；DNS stop_timeout 后必须等待旧所有者 closed 才新建网络实例；后端密码只留内存，正文 GET 没有已读副作用，邮件错误不使用聊天 409；页外路由用鉴权 `GET /mail/messages/{id}/summary` 取缓存摘要，不联网、不写 Seen；正文可见证据来自 `mail.displayedBodyRoute`，不是 pending 或裸选择；未知通知 intent 不重弹、不 ack，保留 pending 并提供明确的再次提醒入口。Debug 与 Release 用不同的钥匙串 service（Release 保留旧 service），缺失时要求重新输入，不回退、不迁移；密码写失败只留 App 内存，旧条目删除失败只持久化账号 id，以便重建后精确重试。
 
+Sparkle 与按版本准备后端已接入，验证和待发布验收见 `kb/sessions/2026-10-23-sparkle-updates.md`。旧版需要先通过 Cask/DMG 升级一次才能获得应用内更新。
+
 ## 文档
 
 - `README.md` 面向用户，只写功能、安装和使用。实现细节、验收状态、构建和发布写进本文件或 `kb/docs/`，不要加回 README；改了用户能感知的行为（新功能、快捷键、限制）时同步 README。
@@ -47,7 +49,7 @@ Messages / Email 双模块和单邮箱阅读器已实现并完成验收：列出
 
 ## 运行和测试
 
-- CI 与发布：`.github/workflows/ci.yml` 验证测试、独立后端安装和 App 构建；`release.yml` 在推送 `vMAJOR.MINOR.PATCH` 时构建 Universal App，先公证并给 App 钉票据，再制作、签名和公证 DMG，发布到当前仓库并更新 `reorx/homebrew-tap` 的 `feishu-lite` Cask。Release 不内置 Python/larkx；Cask 安装/升级时通过 uv 安装构建对应 commit 的后端。本地验证走 `make -C mac release-local`；凭据、发布和失败重试见 `kb/docs/releases.md`。
+- CI 与发布：`.github/workflows/ci.yml` 验证测试、独立后端安装和 App 构建；`release.yml` 在推送 `vMAJOR.MINOR.PATCH` 时构建 Universal App，先公证并给 App 钉票据，再制作、签名和公证 DMG，发布到当前仓库并更新 `reorx/homebrew-tap` 的 `feishu-lite` Cask。Release 不内置 Python/larkx；Cask 安装 uv/Git，App 自动准备构建 commit 对应的后端。Sparkle 每天检查更新、用户确认安装；发布 appcast 签名最终公证 DMG，禁止覆盖已发布产物。本地验证走 `make -C mac release-local`；凭据、发布和失败重试见 `kb/docs/releases.md`。
 
 - 后端测试：`cd backend && uv run pytest`。App：`cd mac && make test && make build && make run`。
 - 模拟模式：Debug App 设 `FEISHU_LITE_MOCK_DATA=<场景目录>` 启动（或 `make -C mac run-mock`，默认 `mock-data/showcase`），用 JSON 场景代替飞书和 IMAP，其余后端代码照常运行；后端用临时目录，App 用内存偏好、空凭证和静默通知，不连也不碰真实账号。界面调整后的测试和自动化验收优先走这条路径，不要再复制源码打钩子；场景入库在 `mock-data/`，个人变体放 `tmp/`。

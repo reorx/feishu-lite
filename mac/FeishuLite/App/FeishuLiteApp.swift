@@ -13,6 +13,7 @@ struct FeishuLiteApp: App {
         .defaultSize(width: 980, height: 680)
         .windowResizability(.contentMinSize)
         .commands {
+            UpdateCommands(updates: delegate.updates)
             AppCommands(appState: delegate.appState, loginItem: delegate.loginItem)
             ModuleCommands(appState: delegate.appState)
             SidebarCommands()
@@ -63,5 +64,16 @@ struct ModuleCommands: Commands {
         ))
         .keyboardShortcut(key)
         .disabled(appState.status == nil)
+    }
+}
+
+struct UpdateCommands: Commands {
+    @ObservedObject var updates: UpdateController
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("检查更新…", action: updates.checkForUpdates)
+                .disabled(!updates.canCheckForUpdates)
+        }
     }
 }

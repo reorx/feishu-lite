@@ -41,7 +41,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Tag must be vMAJOR.MINOR.PATCH'; exit 1; }
           echo "marketing=$version" >> "$GITHUB_OUTPUT"
       - name: Test release and Cask contracts
-        run: uv run --no-project python -m unittest discover -s scripts/tests -v
+        run: make -C mac test-release
       - name: Import Developer ID certificate
         env:
           CERT_P12: ${{ secrets.CERT_P12 }}
@@ -84,6 +84,16 @@ jobs:
           make -C mac dmg
           make -C mac notarize
           (cd mac/dist && shasum -a 256 ./*.dmg > SHA256SUMS)
+      - name: Sign final DMG and generate Sparkle appcast
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          : "${SPARKLE_ED_PRIVATE_KEY:?Missing SPARKLE_ED_PRIVATE_KEY}"
+          umask 077
+          export SPARKLE_PRIVATE_KEY_FILE="$RUNNER_TEMP/sparkle-ed25519.key"
+          trap 'rm -f "$SPARKLE_PRIVATE_KEY_FILE"' EXIT
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$SPARKLE_PRIVATE_KEY_FILE"
+          make -C mac appcast
       - uses: actions/upload-artifact@v4
         with:
           name: FeishuLite-release
@@ -95,16 +105,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           bash scripts/release-notes.sh "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" mac/dist/* --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-notes.md"
-          else
-            gh release create "$GITHUB_REF_NAME" mac/dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "FeishuLite $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
-          fi
+          gh release create "$GITHUB_REF_NAME" mac/dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "FeishuLite $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
+
       - name: Clean signing credentials
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/notary-key.p8"
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/notary-key.p8" "$RUNNER_TEMP/sparkle-ed25519.key"
           if [[ -f "$RUNNER_TEMP/build.keychain-db" ]]; then
             security delete-keychain "$RUNNER_TEMP/build.keychain-db"
           fi

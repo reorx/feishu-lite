@@ -17,12 +17,18 @@ struct BackendConfig {
     var homeOverride: String?
 
     var mockDataDir: String? = nil
+    var backendRevision: String = ""
+
+    var uvExecutable: String? {
+        if FileManager.default.isExecutableFile(atPath: uvPath) { return uvPath }
+        return BackendInstallation.executable(named: "uv")
+    }
 
     var usesInstalledBackend: Bool { backendDir.isEmpty }
 
     var executablePath: String? {
         if usesInstalledBackend {
-            return BackendInstallation.executable(named: "feishu-lite-backend")
+            return (try? ManagedBackend(revision: backendRevision)).flatMap { $0.isReady ? $0.executable.path : nil }
         }
         if FileManager.default.isExecutableFile(atPath: uvPath) { return uvPath }
         return BackendInstallation.executable(named: "uv")
@@ -47,7 +53,8 @@ struct BackendConfig {
             backendDir: path(bundle.object(forInfoDictionaryKey: "FeishuBackendDir")),
             externalEndpoint: mock == nil ? externalEndpoint(environment) : nil,
             homeOverride: mock == nil ? environment["FEISHU_LITE_HOME"].flatMap { $0.isEmpty ? nil : $0 } : nil,
-            mockDataDir: mock
+            mockDataDir: mock,
+            backendRevision: bundle.object(forInfoDictionaryKey: "FeishuBackendRevision") as? String ?? ""
         )
     }
 
