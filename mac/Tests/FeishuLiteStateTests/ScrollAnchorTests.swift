@@ -77,6 +77,71 @@ private func scrollMessage(_ position: Int, chatID: String = "chat-a") -> Messag
 }
 
 @MainActor extension ScrollAnchorTests {
+    @Test(arguments: [false, true])
+    func interruptedRestorationTimesOutUsingCurrentGeometryAndResumesPaging(disappear: Bool) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ScrollMessagesProtocol.self]
+        let connection = BackendConnection()
+        connection.client = BackendClient(endpoint: BackendEndpoint(baseURL: URL(string: "http://scroll.invalid")!, token: "synthetic"),
+                                          session: URLSession(configuration: config))
+        let messages = MessagesState(connection: connection, notifications: ScrollNotifications())
+        messages.viewingContext = { [weak messages] in
+            ViewingContext(activeModule: .messages, isAppActive: true, isWindowVisible: true,
+                           selectedChatID: messages?.selectedChatID)
+        }
+        let chat = Chat(id: "chat-history", name: "合成", type: .group, unread: 2, muted: false,
+                        lastMessagePreview: "", lastMessageTime: 1, lastPosition: 90)
+        messages.handle(.chatUpdated(chat))
+        messages.detailScrollAnchors[chat.id] = "chat-history-70"
+        messages.selectedChatID = chat.id
+        for _ in 0..<200 where messages.conversation?.hasLoaded != true { try await Task.sleep(for: .milliseconds(5)) }
+        let conversation = try #require(messages.conversation)
+        let host = NSHostingView(rootView: AnyView(ConversationView(conversation: conversation, title: "恢复中滚动", messages: messages)))
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { host.rootView = AnyView(EmptyView()); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let view = try #require(scrollView(host))
+        // Simulate a user overriding the requested restoration before its geometry confirms.
+        // Keep the actual clip view at history, rather than injecting synthetic preference frames.
+        let clip = view.contentView
+        clip.postsBoundsChangedNotifications = true
+        let observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
+                                                              object: clip, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if clip.bounds.minY != 0 { clip.scroll(to: .zero) }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        scroll(view, to: 0)
+        for _ in 0..<6 { try await settle(host) }
+        #expect(messages.passedPosition == nil)
+        #expect(messages.unreadCount == 2)
+        #expect(conversation.rows.first?.message.position == 61)
+        NotificationCenter.default.removeObserver(observer)
+        if disappear {
+            host.rootView = AnyView(EmptyView())
+            try await Task.sleep(for: .milliseconds(850))
+            try await layout(host)
+            #expect(messages.passedPosition == nil)
+            #expect(messages.unreadCount == 2)
+            #expect(messages.detailScrollAnchors[chat.id] == "chat-history-70")
+            #expect(conversation.rows.first?.message.position == 61)
+            return
+        }
+        try await Task.sleep(for: .milliseconds(850))
+        try await layout(host)
+        #expect(messages.passedPosition != nil)
+        #expect((messages.passedPosition ?? 90) < 90)
+        #expect(messages.unreadCount == 2)
+        #expect(messages.detailScrollAnchors[chat.id] != "chat-history-70")
+        #expect(conversation.rows.first?.message.position == 31)
+        scroll(view, to: view.documentView!.bounds.height - view.contentView.bounds.height)
+        try await layout(host)
+        #expect(messages.unreadCount == 0)
+    }
+
     @Test func restoringHistoryNeverReadsTransientBottomAndDisappearanceInvalidatesEvidence() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ScrollMessagesProtocol.self]

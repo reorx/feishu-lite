@@ -42,6 +42,7 @@ private struct MessageScrollView: View {
     @State private var historyIsVisible = false
     @State private var visibleImageIDs: Set<String> = []
     @State private var currentFrames: [String: CGRect] = [:]
+    @State private var viewportHeight: CGFloat = 0
     @State private var restorationRequested = false
     @State private var restorationAnchor = Self.bottomID
 
@@ -72,6 +73,7 @@ private struct MessageScrollView: View {
                 .coordinateSpace(name: "message-list")
                 .onPreferenceChange(VisibleScrollRows.self) { frames in
                     currentFrames = frames
+                    viewportHeight = viewport.size.height
                     // 普通栈确定所有行的尺寸，但图片仍只在进入 viewport 时下载。
                     let imageIDs = Set(conversation.rows.lazy.filter { $0.message.isViewableImage }.map(\.id))
                     let visibleImages = Set(frames.compactMap { id, frame in
@@ -84,21 +86,7 @@ private struct MessageScrollView: View {
                     } ?? false
                     if historyIsVisible != historyVisible { historyIsVisible = historyVisible }
                     finishRestoration(frames, height: viewport.size.height)
-                    guard !isRestoringScroll else { return }
-                    reportViewport(frames, height: viewport.size.height)
-                    let atBottom = frames[Self.bottomID].map {
-                        $0.minY >= 0 && $0.maxY <= viewport.size.height + 1
-                    } ?? false
-                    if isAtBottom != atBottom { isAtBottom = atBottom }
-                    if isAtBottom {
-                        if messages.detailScrollAnchors[conversation.chatID] != Self.bottomID {
-                            messages.detailScrollAnchors[conversation.chatID] = Self.bottomID
-                        }
-                    } else if let id = VisibleScrollRows.first(in: frames.filter { $0.key != Self.bottomID && $0.key != Self.historyID },
-                                                             height: viewport.size.height),
-                              messages.detailScrollAnchors[conversation.chatID] != id {
-                        messages.detailScrollAnchors[conversation.chatID] = id
-                    }
+                    updateViewport(frames, height: viewport.size.height)
                 }
                 .overlay(alignment: .bottom) {
                     let unread = messages.unread(in: conversation.chatID)
@@ -108,9 +96,12 @@ private struct MessageScrollView: View {
                         Button("↓ \(UnreadCounts.label(for: unread) ?? "0") 条新消息") {
                             proxy.scrollTo(Self.bottomID, anchor: .bottom)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .tint(Color.accentColor)
+                        .foregroundStyle(.white)
                         .controlSize(.regular)
-                        .background(.regularMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.18), radius: 5, x: 0, y: 2)
                         .focusable(false)
                         .accessibilityLabel("\(unread) 条新消息，滚到最新消息")
                         .padding(.bottom, 12)
@@ -132,6 +123,20 @@ private struct MessageScrollView: View {
                     guard !Task.isCancelled else { return }
                     restorationRequested = true
                     finishRestoration(currentFrames, height: viewport.size.height)
+                    updateViewport(currentFrames, height: viewport.size.height)
+                }
+                .onChange(of: viewport.size.height) { _, height in
+                    viewportHeight = height
+                }
+                .task(id: isRestoringScroll && restorationRequested) {
+                    guard isRestoringScroll, restorationRequested else { return }
+                    // Anchor alignment may never arrive after an interrupted scroll or resize.
+                    // The task is cancelled on normal completion/disappearance; never reuse
+                    // the transient frames captured when restoration was first requested.
+                    try? await Task.sleep(for: .milliseconds(750))
+                    guard !Task.isCancelled else { return }
+                    finishRestoration(currentFrames, height: viewportHeight, timedOut: true)
+                    updateViewport(currentFrames, height: viewportHeight)
                 }
                 .onDisappear {
                     messages.clearViewport(conversation)
@@ -160,16 +165,28 @@ private struct MessageScrollView: View {
         }
     }
 
-    private func finishRestoration(_ frames: [String: CGRect], height: CGFloat) {
+    private func finishRestoration(_ frames: [String: CGRect], height: CGFloat, timedOut: Bool = false) {
         guard isRestoringScroll, restorationRequested, height > 0,
-              let target = frames[restorationAnchor], let bottom = frames[Self.bottomID] else { return }
+              let bottom = frames[Self.bottomID] else { return }
         let bottomVisible = bottom.maxY <= height + 1
         let restored = restorationAnchor == Self.bottomID ? bottomVisible
-            : target.minY >= -1 && (target.minY <= 1 || bottomVisible)
-        guard restored else { return }
-        isAtBottom = bottomVisible
+            : frames[restorationAnchor].map { $0.minY >= -1 && ($0.minY <= 1 || bottomVisible) } ?? false
+        guard restored || timedOut else { return }
         isRestoringScroll = false
+    }
+
+    private func updateViewport(_ frames: [String: CGRect], height: CGFloat) {
+        guard !isRestoringScroll else { return }
         reportViewport(frames, height: height)
+        let atBottom = frames[Self.bottomID].map {
+            $0.minY >= 0 && $0.maxY <= height + 1
+        } ?? false
+        if isAtBottom != atBottom { isAtBottom = atBottom }
+        let anchor = atBottom ? Self.bottomID : VisibleScrollRows.first(
+            in: frames.filter { $0.key != Self.bottomID && $0.key != Self.historyID }, height: height)
+        if let anchor, messages.detailScrollAnchors[conversation.chatID] != anchor {
+            messages.detailScrollAnchors[conversation.chatID] = anchor
+        }
     }
 
     private func reportViewport(_ frames: [String: CGRect], height: CGFloat) {

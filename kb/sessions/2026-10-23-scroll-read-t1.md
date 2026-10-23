@@ -68,14 +68,37 @@ tags: [messages, unread, testing]
 - [模拟模式与注入](../docs/mock-data.md)
 - [消息列表 VStack 原因](2026-10-18-ui-r5b.md)
 
-## 返工：接续点（尚未实施）
+## 返工：R1 / R2 已完成
 
-收到协调者基于 `cbfa910` 的 R1/R2 返工要求后，已读取决定表、当前 ConversationView 和 ScrollAnchorTests。`agent-inspect-session.sh` 报告 context 43%（117730 tokens）；按协调记录共同约束停止，由协调者开新 tab 接续。本轮没有修改功能代码、运行测试、构建或启动模拟实例；返工尚未完成，不能签收。
+`scrollread-t1r` 接续首轮 `113bd96` 和接续记录 `883d4f2`，按 R2 首败→恢复兜底→R1 外观→全套测试与独立构建→模拟验收的顺序完成。上轮因 context 43% 停止的记录保留在 `883d4f2`；本轮验收前 context 28%，没有开新 tab、委派或开始 T2。
 
-后续执行顺序：
+### 实现与决定
 
-1. R2 先写测试并保留首败：请求恢复后目标几何持续不匹配，短时限后必须按当时真实几何退出恢复，恢复位置上报、锚点保存与可见历史分页；首次布局瞬态仍不可误清。现有 `restoringHistoryNeverReadsTransientBottomAndDisappearanceInvalidatesEvidence` 必须保留通过。
-2. 当前 `finishRestoration` 只有锚点几何匹配分支，没有超时；恢复 `.task` 两次 yield 后设置 restorationRequested 并调用它。建议增加约 0.75 秒的可取消兜底，读取届时 currentFrames，不能捕获请求开始时的帧；正常匹配仍立即结束。超时结束也要执行正常几何处理，不能只切布尔值而遗漏锚点保存。此为接续建议，尚未实现或验证。
-3. R1 按决定改为强调色实心胶囊、白字和轻阴影，保留辅助功能与不抢输入焦点。原按钮在 ConversationView 的 overlay 中，当前是 bordered + regularMaterial 背景。
-4. 全套 `cd backend && uv run pytest`、`make -C mac test`、独立 DerivedData 构建；按关窗—注入两条—重开流程重截深浅按钮和点击清零证据，归档 `tmp/2026-10-23-scroll-read/t1/rework/`。已有 `tools/accept.py`、`inject.py`、按 PID 校验的 `ax` 可复用，但要改输出目录，避免覆盖首轮证据。
-5. 继续在本节记录实际首败、实现决定、测试数、截图与清理，然后代码/测试/总结一起提交。不要把本次接续文档提交当成返工完成提交。
+- **R2**：请求恢复后启动 750ms 的 SwiftUI `.task(id:)`。目标几何正常吻合时仍立即结束恢复；任务随正常结束、视图消失取消，并在醒来后检查取消状态。超时时读取当前 `currentFrames` 和最新视口高度，不捕获首次底部布局。确认和超时两条路径共用 `updateViewport`，同时恢复经过位置上报、底部状态和锚点保存；`isRestoringScroll` 解除后原有历史可见性 task 恢复分页。没有引入强制滚到底，也没有修改恢复锚点规则。
+- **R1**：原灰色 bordered/material 改为系统 `borderedProminent` + capsule、`Color.accentColor` 和白字，与发送按钮使用同一强调色；加 5pt 模糊、向下 2pt、18% 黑色的轻阴影。保留底部 overlay、辅助功能标签、`.focusable(false)` 和仅滚动的点击行为。
+- 修改范围仅 `ConversationView.swift`、`ScrollAnchorTests.swift` 和本总结。用户行为说明沿用首轮文档；共享文档没有修改。本轮是原行为的返修，不新增 README 功能说明。
+
+### 实际首败与测试
+
+证据路径均相对 `tmp/2026-10-23-scroll-read/t1/rework/`。
+
+- **`tests-red.log`**：先写 `interruptedRestorationTimesOutUsingCurrentGeometryAndResumesPaging`，用真实 NSHostingView/NSScrollView 和合成后端，在恢复请求期间通过 clip bounds 通知模拟用户滚动覆盖恢复位置，没有替换生产几何帧。旧实现出现 **5 个实际断言失败**：经过位置仍为 nil、位置未小于最新行、保存锚点没更新、历史没有从 61 翻到 31、随后滚到底未读仍不为零；整轮退出码 2。没有把编译失败或超时当成该首败。
+- 新测试先确认早期几何仍被屏蔽、未读保持 2、历史未提前翻页；等待兜底后断言以当前上方位置上报、未误清、锚点更新、历史翻页恢复，随后到底清零。追加 `disappear=true` 参数，确认兜底前销毁视图后，延迟任务不复活证据、不改锚点、不翻页、不清未读。两组输入均通过。
+- 原 `restoringHistoryNeverReadsTransientBottomAndDisappearanceInvalidatesEvidence` 保持通过，继续保护首次底部瞬态、正常恢复和旧生命期失效。
+- `mac-tests.log`：第一次实现后 Core **104**、State/UI **137** 项通过。新增取消分支后 `mac-tests-final.log` 再跑全套：Core **104**、State/UI **137** 项（新增参数化测试含 **2** 组输入），全绿。
+- `backend-tests.log`：在 `backend/` 下运行 `uv run pytest`，**330 passed / 56.76 秒**。
+- `build.log`：`make -C mac build DERIVED_DATA=/Users/reorx/Code/feishu-lite/tmp/2026-10-23-scroll-read/t1/rework/DerivedData`，**Build Succeeded**。未覆盖用户运行中的构建目录；构建只有已有的 destination 选择提示。
+
+### 模拟验收与证据
+
+复用首轮 `t1/scenario/`、`tools/ax` 和 `tools/inject.py`；本轮驱动为 `rework/accept.py`。深浅色分别走真实滚轮上滚→Cmd-W 关窗→注入两条别人消息→按 PID reopen→截图→真实鼠标点击按钮。重开后模块和会话未读仍为 2，按钮「↓ 2 条新消息」可见；点击后未读为 0、按钮消失，点击前后焦点均为消息输入框 AXTextArea。
+
+- 最终外观与读前/读后证据：`history-light.png`、`unread-light.png`、`read-light.png`，以及对应 `*-dark.png`；各张附同名 AX 文本。强调色实心白字胶囊与灰色消息气泡明显区分，阴影提供浮层边界；最终按钮截图红绿灯有颜色。
+- `accept-light.json`、`accept-dark.json` 记录实例 PID、后端 PID 和点击前后焦点，日志分别在 `accept-light.log`、`accept-dark.log`。
+- 浅色首轮截图窗口失焦，留在 `inactive-light/`，不算外观验收。第二次重试仍失焦，且驱动用关窗前的旧窗口坐标点击输入框导致焦点断言失败，原始 traceback、截图和清理记录保留在 `inactive-light-retry/`。修正驱动：截图前真实点击自己窗口标题栏成为 key，重开后重新读取窗口位置，再验证输入框焦点。此为验收脚本修正，没有修改产品代码或把失败改写为通过。
+
+### 清理与边界
+
+每轮驱动在 finally 中只退出自己记录的 App PID；`cleanup-light.json`、`cleanup-dark.json` 和两次浅色非最终轮次子目录的 cleanup 记录确认 App、各自后端均退出、临时数据库/control.json 已删除。模拟日志归档为 `mock-<PID>.log` 后删除系统临时日志；场景、构建、脚本和截图保留给 T2。没有启动浏览器、iOS 模拟器或 caffeinate；`resource-check.log` 的 `mac-dev-cleanup --only browser --min-age 2 --dry-run` 显示 nothing to clean，没有清理别人的资源。
+
+未读 Dock/系统通知仍按模拟模式的隔离限制以状态测试和侧栏 badge 验证；未连真实飞书/邮箱，未碰真实数据或钥匙串，未做 macOS 14 实机验收。没有开始 T2 全矩阵。对协调决定无异议，本轮无新增待协调问题；原「交给协调者」的 T2 建议仍适用。
