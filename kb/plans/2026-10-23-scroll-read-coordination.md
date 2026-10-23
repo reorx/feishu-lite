@@ -65,6 +65,7 @@ T2 额外读：T1 的总结。
 | 任务 | agent 名 | 类型 | 依赖 | 验证方式 |
 |---|---|---|---|---|
 | T1 已读条件 + 新消息按钮 + 模拟注入 | `scrollread-t1` | Astra（`--kind codex`，`--yolo -m gpt-6-astra -c 'model_reasoning_effort="medium"' --no-daemon`） | 无 | Core/State/后端测试数量、构建、模拟模式截图 |
+| T1r 返工 R1/R2（接续 T1） | `scrollread-t1r` | Astra（同上） | T1 | 同 T1；总结追加到 T1 总结的「返工」一节 |
 | T2 独立验收 | `scrollread-t2` | Astra（同上） | T1 签收 | 模拟模式场景矩阵，截图 + AX 读数 |
 
 ### T1 已读条件 + 新消息按钮 + 模拟注入
@@ -165,7 +166,8 @@ T1 签收后按 T1 的实际产出（注入方式、按钮行为、已知限制�
 
 | 任务 | 状态 | agent / tab | 结果提交 | 监视器 |
 |---|---|---|---|---|
-| T1 | 返工（R1 按钮外观、R2 恢复兜底，交给原 agent） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96` | 首轮 `b8817i1ss` 已结束；返工 `bppi3g2dc` |
+| T1 | 首轮已审；返工由 T1r 接续（原 agent context 43% 停下，`883d4f2` 只写了接续点） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96`、`883d4f2` | 已结束 |
+| T1r | 进行中（2026-10-23 派发） | `scrollread-t1r` / tab `w47:tB`（pane `w47:pE`） | | |
 | T2 | 计划中（等 T1） | `scrollread-t2` | | |
 
 审阅基线：`2272275`（派发前的 HEAD）。
