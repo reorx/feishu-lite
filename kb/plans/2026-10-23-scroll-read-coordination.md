@@ -186,6 +186,6 @@ T1 的实际产出（详见 T1 总结和返工一节）：
 |---|---|---|---|---|
 | T1 | 已签收（含 T1r 返工） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96`、`883d4f2` | 已结束 |
 | T1r | 已签收 | `scrollread-t1r` / tab `w47:tB`（pane `w47:pE`） | `5808dc2` | 已结束 |
-| T2 | 进行中（用户选择加防护后继续，原 agent 接续）。此前：11:49 前后 agent 被中断（"Conversation interrupted"），中断来源不明；第 1、2 项通过，第 3 项失败（注入前会话已有 1 条未读且按钮已出现，前提可能不对），第 4 项模拟实例启动后很快退出、找不到窗口，脚本在 finally 里崩掉；无残留进程，只剩临时日志 `feishu-lite-mock-57580.log` | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`） | | `b2jz2gni0` 已结束 |
+| T2 | 进行中（用户选择加防护后继续，原 agent 接续）。此前：11:49 前后 agent 被中断（"Conversation interrupted"），中断来源不明；第 1、2 项通过，第 3 项失败（注入前会话已有 1 条未读且按钮已出现，前提可能不对），第 4 项模拟实例启动后很快退出、找不到窗口，脚本在 finally 里崩掉；无残留进程，只剩临时日志 `feishu-lite-mock-57580.log` | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`） | | 首轮 `b2jz2gni0` 已结束；接续 `b511oaaw8` |
 
 审阅基线：`5808dc2`（T1、T1r 签收）。
