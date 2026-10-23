@@ -182,6 +182,6 @@ T1 的实际产出（详见 T1 总结和返工一节）：
 |---|---|---|---|---|
 | T1 | 已签收（含 T1r 返工） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96`、`883d4f2` | 已结束 |
 | T1r | 已签收 | `scrollread-t1r` / tab `w47:tB`（pane `w47:pE`） | `5808dc2` | 已结束 |
-| T2 | 进行中（2026-10-23 派发） | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`） | | |
+| T2 | 进行中（2026-10-23 派发） | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`） | | `b2jz2gni0` |
 
 审阅基线：`5808dc2`（T1、T1r 签收）。
