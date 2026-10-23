@@ -165,7 +165,7 @@ T1 签收后按 T1 的实际产出（注入方式、按钮行为、已知限制�
 
 | 任务 | 状态 | agent / tab | 结果提交 | 监视器 |
 |---|---|---|---|---|
-| T1 | 返工（R1 按钮外观、R2 恢复兜底，交给原 agent） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96` | 首轮 `b8817i1ss` 已结束 |
+| T1 | 返工（R1 按钮外观、R2 恢复兜底，交给原 agent） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96` | 首轮 `b8817i1ss` 已结束；返工 `bppi3g2dc` |
 | T2 | 计划中（等 T1） | `scrollread-t2` | | |
 
 审阅基线：`2272275`（派发前的 HEAD）。
