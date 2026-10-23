@@ -212,8 +212,10 @@ T1 的实际产出（详见 T1 总结和返工一节）：
 | T1 | 已签收（含 T1r 返工） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96`、`883d4f2` | 已结束 |
 | T1r | 已签收 | `scrollread-t1r` / tab `w47:tB`（pane `w47:pE`） | `5808dc2` | 已结束 |
 | T2 | 已签收（用户接受未验证项；第 9 项转 T3）。`a55c0df` 交付。1、2、4、5、8 通过；9 失败（A→B→A 回到 A 跳到底并清未读）；3、6 后半、7、10、11 失焦或前提未成立，无法验证；`make test` 有 1 项邮件集成测试失败（`productionStreamConsumerMaintainsChatOrderDuringHeldMailStatusAndEndsCleanly`，`/mail/status` 次数断言），T1/T1r 时全绿 | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`），context 44% | `a55c0df` | 已结束 |
-| T3 | 进行中（2026-10-23 派发） | `scrollread-t3` / tab `w47:tD`（pane `w47:pG`） | | `bh02u7pji` |
+| T3 | 已签收 | `scrollread-t3` / tab `w47:tD`（pane `w47:pG`） | `0dd9267` | 已结束 |
 
-审阅基线：`5808dc2`（T1、T1r 签收）。T2 的 `a55c0df` 只有总结，已审。
+审阅基线：`0dd9267`（T1、T1r、T2、T3 全部签收）。
 
 协调者对 T2 第 9 项的核对（读代码和 T2 证据）：切回会话会新建 `Conversation`，只加载最新一页（`BackendClient.pageSize = 30`）。A 停在历史 ~120 时，保存的锚点行不在重新加载的 122–151 里，T1 的 `rows.contains` 判断退回底部，于是落在最新消息并按规则标已读。改动前 `scrollTo` 一个不存在的 id 什么也不做，列表同样停在 `.defaultScrollAnchor(.bottom)`，所以"跳到底"是旧限制；新的是跳到底后会标已读。这时新消息确实显示在视口里，符合"看到才算读"，问题在于落点没恢复。
+
+收尾（2026-10-23）：`kb/known-issues.md` 新增「聊天已读：滚到最新才算已读有几个场景没在真实界面验收」，列出 T2 未验证、用户接受的项；根 `AGENTS.md`「当前状态」加一段说明，不变量里的已读描述改为"首次打开默认落在底部"。邮件集成测试 `productionStreamConsumerMaintainsChatOrderDuringHeldMailStatusAndEndsCleanly` 只在 T2 全套里失败过一次，T3 单跑 20 次、全套 2 遍都通过，没有证据和本次改动相关；不登记 known-issues（它是测试稳定性，不影响 App 使用），记录留在 T2、T3 总结。会话缓存的边界（被淘汰或离开期间新消息超过一页时退回底部）是有意取舍，写在 `kb/docs/module-shell.md`。所有执行者已清理自己启动的模拟实例、后端、临时目录和 caffeinate，协调者核对 `pgrep` 无残留。
