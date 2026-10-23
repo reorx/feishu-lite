@@ -38,6 +38,9 @@ tags:
 | 拆分 | T1 实现 + 自动测试 + 注入机制 + 模拟模式自测；T2 由新 Astra 做独立验收矩阵。T2 依赖 T1 的注入方式，串行 | 协调者 |
 | T1 返工 R1：按钮外观 | `113bd96` 的按钮是灰色 bordered 按钮叠在 material 胶囊上，颜色和消息气泡几乎一样，没有阴影，压在最后一条气泡上像一个气泡，不像浮动控件。改成强调色实心胶囊（白字，和发送按钮同一套强调色）加轻阴影，深浅色都要和气泡明显区分 | 协调者，审 T1 截图时定 |
 | T1 返工 R2：恢复兜底 | `finishRestoration` 只在目标锚点几何吻合时结束恢复，没有兜底。一旦对不上（内容边距、恢复中用户就开始滚动、窗口尺寸变化），`isRestoringScroll` 会一直为真：锚点不保存、往上翻不加载历史、已读证据不上报、按钮不出现，直到用户滚到底。加一个有界兜底：请求恢复后超过短时限（例如 0.5–1 秒）仍未确认，就按当时的真实几何结束恢复。那时首次布局的瞬态早已过去，几何就是用户看到的，按它判已读是对的 | 协调者，审 T1 代码时定 |
+| T2 第 9 项（切回会话丢落点） | 现在修：内存里保留最近看过的会话已加载的消息，切回时复用，恢复原来的落点。另派 T3 | 用户，2026-10-23 |
+| 缓存几个会话 | 最近 8 个（和邮件正文"最近 8 封"的内存缓存同一量级）；只存内存，不落盘；登出或换账号清空 | 协调者 |
+| T2 未验证的 3、6 后半、7、10、11 | 接受，不补跑：3、10 有自动测试覆盖，6 后半和已通过的 1 是同一路径；7、11 和 3 的实机表现记进 known-issues 的未验收项，日常使用中观察 | 用户，2026-10-23 |
 
 ## 必读
 
@@ -67,6 +70,7 @@ T2 额外读：T1 的总结。
 | T1 已读条件 + 新消息按钮 + 模拟注入 | `scrollread-t1` | Astra（`--kind codex`，`--yolo -m gpt-6-astra -c 'model_reasoning_effort="medium"' --no-daemon`） | 无 | Core/State/后端测试数量、构建、模拟模式截图 |
 | T1r 返工 R1/R2（接续 T1） | `scrollread-t1r` | Astra（同上） | T1 | 同 T1；总结追加到 T1 总结的「返工」一节 |
 | T2 独立验收 | `scrollread-t2` | Astra（同上） | T1 签收 | 模拟模式场景矩阵，截图 + AX 读数 |
+| T3 切回会话恢复落点 + 邮件测试复核 | `scrollread-t3` | Astra（同上） | T2 | State/视图测试、全套测试、模拟模式复验第 9 项 |
 
 ### T1 已读条件 + 新消息按钮 + 模拟注入
 
@@ -141,6 +145,27 @@ T1 的实际产出（详见 T1 总结和返工一节）：
 
 完成标准：11 项逐项给出 通过/失败/无法验证，每项附证据路径；失败项写复现步骤和实际表现。证据放 `tmp/2026-10-23-scroll-read/t2/`。
 
+### T3 切回会话恢复落点 + 邮件测试复核
+
+背景：T2 第 9 项。切回会话时 `MessagesState.selectionChanged` 每次新建 `Conversation`，只加载最新一页（`BackendClient.pageSize = 30`）。记住的锚点行不在这一页里时，T1 的 `rows.contains` 判断退回底部，于是丢掉落点，落到最新消息后按规则标已读。改动前同样会跳到底，只是那时本来就是打开即已读。证据见 `kb/sessions/2026-10-23-scroll-read-t2.md` 第 9 项。
+
+范围：
+
+1. **会话缓存**：`MessagesState` 在内存里保留最近看过的 8 个会话的 `Conversation`（已加载的消息、翻页游标、首页已加载状态），按最近使用淘汰。重新选中时复用缓存，再照常 `loadLatest` 合并新消息。登出、换账号时清空；草稿行为保持不变（现在存在 `drafts` 里，复用 `Conversation` 时不能丢草稿，也不能让两份草稿互相覆盖）。
+2. **已读规则不变**：经过位置仍按"列表生命期"作废，切会话时重置；复用缓存不能带来旧的已读证据。
+3. **落点**：
+   - 记住的锚点在缓存的消息里：回来时恢复到原位，新消息在下方时未读保留、按钮出现。
+   - 记住的是底部：回来后落在合并新消息之后的最新位置（离开期间来的消息也显示出来），然后按规则标已读。不能因为恢复期间追加了新行，落在旧的底部、再靠 750ms 兜底出按钮。
+   - 离开期间来的新消息超过一页、`mergeLatestPage` 丢掉旧消息（有洞）时，锚点不在了，退回底部是可以接受的，写进总结。
+4. **测试先行**：在 `mac/Tests/FeishuLiteStateTests` 写状态和真实视图测试（参考 T1 的 `restoringHistoryNeverReadsTransientBottomAndDisappearanceInvalidatesEvidence`）：A 停在第一页之外的历史、A→B→A 回到原位且未读不清；底部锚点回来落在合并后的最新；缓存超过 8 个淘汰最久的；登出清空；草稿保留。先看到失败再实现。
+5. **邮件测试复核**：T2 跑全套时 `MailIntegrationTests.productionStreamConsumerMaintainsChatOrderDuringHeldMailStatusAndEndsCleanly` 在 `MailIntegrationTests.swift:634` 失败一次（`MailHTTP.count("/mail/status") <= 2`），T1、T1r 的全套是绿的。单独重复跑这个测试至少 20 次，再跑两遍完整的 `make test`，记下失败次数。判断它是和本次改动有关，还是负载下的时序抖动。和本次改动有关就找出根因并修；只是抖动就不改测试，写进总结交给协调者。
+6. **模拟复验**（遵守共同约束里的系统层事件防护）：照 T2 第 9 项的步骤（场景可复用 `tmp/2026-10-23-scroll-read/t2/scenario/`，驱动参考 `t2/accept.py`）：A 停在历史上方、注入 1 条、切 B、切回 A，A 回到原位，未读 1，按钮 1；滚到底后清零。再加一项：A 停在底部、切 B、注入 1 条到 A、切回 A，落在最新，未读清零。失焦就记为无法验证，不刷屏重试。
+7. **文档**：`kb/docs/module-shell.md` 里讲滚动锚点和内存保存的那句，补上会话缓存。
+
+不做：不改已读规则和按钮；不改翻页大小；不把消息列表改回懒加载；不给后台未选中的会话实时合并推送消息（回来时 `loadLatest` 补齐即可）。
+
+完成标准：上面的测试先失败后通过（贴首败）；`cd backend && uv run pytest`、`make -C mac test` 全绿（或邮件那一项有明确的复核数据）；独立构建成功；两个模拟复验场景各有截图和 AX 读数，放 `tmp/2026-10-23-scroll-read/t3/`；总结 `kb/sessions/2026-10-23-scroll-read-t3.md`。
+
 ## 共同约束
 
 - 只做自己的任务，做完就停，不开始下一个任务，不改本文件。原因：协调者要按上一个任务的实际产出定下一个任务的 brief。
@@ -186,7 +211,8 @@ T1 的实际产出（详见 T1 总结和返工一节）：
 |---|---|---|---|---|
 | T1 | 已签收（含 T1r 返工） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96`、`883d4f2` | 已结束 |
 | T1r | 已签收 | `scrollread-t1r` / tab `w47:tB`（pane `w47:pE`） | `5808dc2` | 已结束 |
-| T2 | 等用户：`a55c0df` 交付。1、2、4、5、8 通过；9 失败（A→B→A 回到 A 跳到底并清未读）；3、6 后半、7、10、11 失焦或前提未成立，无法验证；`make test` 有 1 项邮件集成测试失败（`productionStreamConsumerMaintainsChatOrderDuringHeldMailStatusAndEndsCleanly`，`/mail/status` 次数断言），T1/T1r 时全绿 | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`），context 44% | `a55c0df` | 已结束 |
+| T2 | 已签收（用户接受未验证项；第 9 项转 T3）。`a55c0df` 交付。1、2、4、5、8 通过；9 失败（A→B→A 回到 A 跳到底并清未读）；3、6 后半、7、10、11 失焦或前提未成立，无法验证；`make test` 有 1 项邮件集成测试失败（`productionStreamConsumerMaintainsChatOrderDuringHeldMailStatusAndEndsCleanly`，`/mail/status` 次数断言），T1/T1r 时全绿 | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`），context 44% | `a55c0df` | 已结束 |
+| T3 | 进行中（2026-10-23 派发） | `scrollread-t3` / tab `w47:tD`（pane `w47:pG`） | | |
 
 审阅基线：`5808dc2`（T1、T1r 签收）。T2 的 `a55c0df` 只有总结，已审。
 
