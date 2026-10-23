@@ -167,7 +167,7 @@ T1 签收后按 T1 的实际产出（注入方式、按钮行为、已知限制�
 | 任务 | 状态 | agent / tab | 结果提交 | 监视器 |
 |---|---|---|---|---|
 | T1 | 首轮已审；返工由 T1r 接续（原 agent context 43% 停下，`883d4f2` 只写了接续点） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96`、`883d4f2` | 已结束 |
-| T1r | 进行中（2026-10-23 派发） | `scrollread-t1r` / tab `w47:tB`（pane `w47:pE`） | | |
+| T1r | 进行中（2026-10-23 派发） | `scrollread-t1r` / tab `w47:tB`（pane `w47:pE`） | | `bvvzw3p08` |
 | T2 | 计划中（等 T1） | `scrollread-t2` | | |
 
 审阅基线：`2272275`（派发前的 HEAD）。
