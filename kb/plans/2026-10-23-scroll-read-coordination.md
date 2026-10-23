@@ -186,6 +186,8 @@ T1 的实际产出（详见 T1 总结和返工一节）：
 |---|---|---|---|---|
 | T1 | 已签收（含 T1r 返工） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96`、`883d4f2` | 已结束 |
 | T1r | 已签收 | `scrollread-t1r` / tab `w47:tB`（pane `w47:pE`） | `5808dc2` | 已结束 |
-| T2 | 进行中（用户选择加防护后继续，原 agent 接续）。此前：11:49 前后 agent 被中断（"Conversation interrupted"），中断来源不明；第 1、2 项通过，第 3 项失败（注入前会话已有 1 条未读且按钮已出现，前提可能不对），第 4 项模拟实例启动后很快退出、找不到窗口，脚本在 finally 里崩掉；无残留进程，只剩临时日志 `feishu-lite-mock-57580.log` | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`） | | 首轮 `b2jz2gni0` 已结束；接续 `b511oaaw8` |
+| T2 | 等用户：`a55c0df` 交付。1、2、4、5、8 通过；9 失败（A→B→A 回到 A 跳到底并清未读）；3、6 后半、7、10、11 失焦或前提未成立，无法验证；`make test` 有 1 项邮件集成测试失败（`productionStreamConsumerMaintainsChatOrderDuringHeldMailStatusAndEndsCleanly`，`/mail/status` 次数断言），T1/T1r 时全绿 | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`），context 44% | `a55c0df` | 已结束 |
 
-审阅基线：`5808dc2`（T1、T1r 签收）。
+审阅基线：`5808dc2`（T1、T1r 签收）。T2 的 `a55c0df` 只有总结，已审。
+
+协调者对 T2 第 9 项的核对（读代码和 T2 证据）：切回会话会新建 `Conversation`，只加载最新一页（`BackendClient.pageSize = 30`）。A 停在历史 ~120 时，保存的锚点行不在重新加载的 122–151 里，T1 的 `rows.contains` 判断退回底部，于是落在最新消息并按规则标已读。改动前 `scrollTo` 一个不存在的 id 什么也不做，列表同样停在 `.defaultScrollAnchor(.bottom)`，所以"跳到底"是旧限制；新的是跳到底后会标已读。这时新消息确实显示在视口里，符合"看到才算读"，问题在于落点没恢复。
