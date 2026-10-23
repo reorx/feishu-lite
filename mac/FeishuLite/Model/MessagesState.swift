@@ -20,6 +20,7 @@ final class MessagesState {
     private(set) var unreadCount = 0
     var showsHiddenChats = false
     private(set) var conversation: Conversation?
+    private(set) var isOpeningConversation = false
     var selectedChatID: String? {
         didSet {
             if selectedChatID != oldValue { selectionChanged(from: oldValue) }
@@ -51,6 +52,9 @@ final class MessagesState {
         }
     }
     @ObservationIgnored private var drafts: [String: String] = [:]
+    @ObservationIgnored private var conversations: [String: Conversation] = [:]
+    @ObservationIgnored private var recentConversationIDs: [String] = []
+    @ObservationIgnored private var selectionGeneration = 0
     @ObservationIgnored private let hiddenPreferences: HiddenChatPreferences
     @ObservationIgnored private let connection: BackendConnection
     @ObservationIgnored private let notifications: any MessageNotifications
@@ -92,6 +96,8 @@ final class MessagesState {
             selectedChatID = nil
             showsHiddenChats = false
             drafts.removeAll()
+            conversations.removeAll()
+            recentConversationIDs.removeAll()
             listScrollAnchors.removeAll()
             detailScrollAnchors.removeAll()
             chatList = ChatList(hiddenIDs: new.user.map { hiddenPreferences.load(userID: $0.id) } ?? [])
@@ -101,6 +107,8 @@ final class MessagesState {
             selectedChatID = nil
             showsHiddenChats = false
             drafts.removeAll()
+            conversations.removeAll()
+            recentConversationIDs.removeAll()
             listScrollAnchors.removeAll()
             detailScrollAnchors.removeAll()
             chatList = ChatList()
@@ -193,6 +201,9 @@ final class MessagesState {
     }
 
     private func selectionChanged(from oldID: String?) {
+        selectionGeneration += 1
+        let generation = selectionGeneration
+        isOpeningConversation = false
         passedPosition = nil
         followsBottom = false
         if let oldID, let conversation, conversation.chatID == oldID {
@@ -202,11 +213,26 @@ final class MessagesState {
             conversation = nil
             return
         }
-        let opened = Conversation(chat: chat, draft: drafts[id] ?? "", connection: connection)
+        let opened = conversations[id] ?? Conversation(chat: chat, draft: drafts[id] ?? "", connection: connection)
+        // A retained Conversation owns its live draft (including a late send failure).
+        // The separate draft store is only used when rebuilding an evicted conversation.
+        conversations[id] = opened
+        recentConversationIDs.removeAll { $0 == id }
+        recentConversationIDs.append(id)
+        if recentConversationIDs.count > 8 {
+            let evictedID = recentConversationIDs.removeFirst()
+            if let evicted = conversations.removeValue(forKey: evictedID) {
+                drafts[evictedID] = evicted.draft.isEmpty ? nil : evicted.draft
+            }
+        }
+        // First loads already hide the list via hasLoaded. A cached or in-flight
+        // conversation must wait for its refresh before restoring saved geometry.
+        isOpeningConversation = opened.hasLoaded || opened.isLoading
         conversation = opened
         Task {
             await opened.loadLatest(chatLastPosition: chat.lastPosition)
-            if conversation === opened {
+            if selectionGeneration == generation, conversation === opened {
+                isOpeningConversation = false
                 markReadIfViewing(onlyIfUnread: false)
             }
         }
@@ -240,7 +266,7 @@ final class MessagesState {
 
     /// 已读策略：只有用户真的看着这个会话时才标已读，手机上的未读会跟着清掉
     func markReadIfViewing(onlyIfUnread: Bool) {
-        guard let id = selectedChatID, var chat = chatList[id],
+        guard !isOpeningConversation, let id = selectedChatID, var chat = chatList[id],
               viewingContext().shouldMarkChatRead(chatID: id, hasLoaded: conversation?.hasLoaded == true,
                                                   unread: chat.unread, onlyIfUnread: onlyIfUnread,
                                                   latestPosition: conversation?.latestPosition,
@@ -261,7 +287,7 @@ final class MessagesState {
 
     /// Evidence belongs to this exact list lifetime, never the saved scroll anchor.
     func reportViewport(_ source: Conversation, passedPosition position: Int?, isAtBottom: Bool) {
-        guard conversation === source else { return }
+        guard !isOpeningConversation, conversation === source else { return }
         followsBottom = isAtBottom
         if let position, position > (passedPosition ?? Int.min) {
             passedPosition = position

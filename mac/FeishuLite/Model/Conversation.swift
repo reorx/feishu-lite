@@ -44,6 +44,7 @@ final class Conversation {
     }
     @ObservationIgnored private var cursor: HistoryCursor?
     @ObservationIgnored private var prependSerial = 0
+    @ObservationIgnored private var latestLoadWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private let connection: BackendConnection
     @ObservationIgnored private let log = Logger(subsystem: "com.reorx.FeishuLite", category: "conversation")
 
@@ -56,9 +57,19 @@ final class Conversation {
 
     /// 拉最新一页。首次打开、事件流重连、发现服务端有更新的消息时调用。
     func loadLatest(chatLastPosition: Int) async {
-        guard !isLoading else { return }
+        // A quick A → B → A can return while A's original request is still running.
+        // All callers await that same merge before considering restoration ready.
+        if isLoading {
+            await withCheckedContinuation { latestLoadWaiters.append($0) }
+            return
+        }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            let waiters = latestLoadWaiters
+            latestLoadWaiters.removeAll()
+            waiters.forEach { $0.resume() }
+        }
         do {
             let page = try await connection.requireClient().messages(chatID: chatID)
             let hadGap = timeline.latestPosition.map { latest in

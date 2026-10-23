@@ -22,7 +22,10 @@ private struct MessageListView: View {
 
     var body: some View {
         // 首页加载完再渲染列表：内容在列表出现之后才到的话，初始位置会停在最上面而不是最新消息
-        if conversation.hasLoaded, !conversation.rows.isEmpty {
+        if messages.isOpeningConversation {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if conversation.hasLoaded, !conversation.rows.isEmpty {
             MessageScrollView(conversation: conversation, messages: messages)
         } else {
             EmptyStateView(conversation: conversation, messages: messages)
