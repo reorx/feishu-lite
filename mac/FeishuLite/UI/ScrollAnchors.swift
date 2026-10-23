@@ -12,6 +12,13 @@ struct VisibleScrollRows: PreferenceKey {
         frames.filter { $0.value.maxY > 0 && $0.value.minY < height }
             .min { $0.value.minY < $1.value.minY }?.key
     }
+
+    static func passedPosition(in frames: [String: CGRect], positions: [String: Int], height: CGFloat) -> Int? {
+        guard height > 0 else { return nil }
+        return frames.compactMap { id, frame in
+            frame.maxY <= height + 1 ? positions[id] : nil
+        }.max()
+    }
 }
 
 extension View {

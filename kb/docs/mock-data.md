@@ -1,6 +1,6 @@
 ---
 created: 2026-10-21
-updated: 2026-10-21
+updated: 2026-10-23
 tags: [testing, mock-data]
 ---
 
@@ -81,3 +81,11 @@ open -n --env FEISHU_LITE_MOCK_DATA="$PWD/mock-data/showcase" \
 需要激活外观的截图时，在获准短暂切到前台后，用 `NSRunningApplication(processIdentifier:)` 或按 unix id 的 AX 操作激活指定模拟进程，不按 App 名字激活。截图前检查红绿灯有颜色，防止同 bundle id 的日常实例与模拟实例混淆。
 
 截图和 AX 证据须归档 `tmp/<date>-<task>/`。关闭自己的 App 后确认后端退出、临时数据库目录已移除，保留证据和所需日志。
+
+## 运行时注入聊天消息
+
+模拟后端独有 `POST /mock/messages`，沿用启动 token 的 Bearer 鉴权；正式后端没有此路由。JSON 为 `{"chat_id":"会话id","sender_id":"联系人id","text":"消息"}`，id 必须存在于场景，发送者不能是本人。返回生成的 Message；消息写入模拟源历史，并进入真实推送的 `_on_push` 路径，更新 SQLite 未读及发出 SSE `message.new`。不修改 JSON 场景。
+
+模拟 CLI 在本次临时数据目录生成权限 0600 的 `control.json`，含 `url`、`token`、后端 `pid`，退出随目录删除。目录路径可从自己启动的 App 的 `feishu-lite-mock-<App PID>.log` 中找到；不得读取真实实例。控制文件只在 `--mock-data` 路径生成，不输出 token 到日志。
+
+2026-10-23 验收可直接用 `uv run tmp/2026-10-23-scroll-read/tools/inject.py APP_PID CHAT_ID SENDER_ID TEXT`。此工具检查 App 可执行文件属于本任务构建目录，只读该实例的模拟日志和控制文件。T2 用自己的构建目录与 PID；脚本不会查用户真实 App 的配置或凭证。

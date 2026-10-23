@@ -29,6 +29,8 @@ final class MessagesState {
     /// 可见/隐藏列表各留一个锚点；每个会话留自己的详情锚点。
     var listScrollAnchors: [Bool: String] = [:]
     var detailScrollAnchors: [String: String] = [:]
+    private(set) var passedPosition: Int?
+    private var followsBottom = false
     let login: LoginModel
 
     var isLoggedIn: Bool {
@@ -121,9 +123,13 @@ final class MessagesState {
         var chat = chat
         let context = viewingContext()
         let isViewing = context.shouldMarkChatRead(chatID: chat.id, hasLoaded: conversation?.hasLoaded == true,
-                                                  unread: chat.unread, onlyIfUnread: false)
+                                                  unread: chat.unread, onlyIfUnread: false,
+                                                  latestPosition: conversation?.latestPosition, passedPosition: passedPosition)
+            && followsBottom
         if isViewing {
             chat.unread = 0
+            // The visible list follows this push synchronously on its next layout.
+            passedPosition = max(passedPosition ?? message.position, message.position)
         }
         chatList.upsert(chat)
         conversation?.receive(message)
@@ -187,6 +193,8 @@ final class MessagesState {
     }
 
     private func selectionChanged(from oldID: String?) {
+        passedPosition = nil
+        followsBottom = false
         if let oldID, let conversation, conversation.chatID == oldID {
             drafts[oldID] = conversation.draft.isEmpty ? nil : conversation.draft
         }
@@ -234,7 +242,9 @@ final class MessagesState {
     func markReadIfViewing(onlyIfUnread: Bool) {
         guard let id = selectedChatID, var chat = chatList[id],
               viewingContext().shouldMarkChatRead(chatID: id, hasLoaded: conversation?.hasLoaded == true,
-                                                  unread: chat.unread, onlyIfUnread: onlyIfUnread) else { return }
+                                                  unread: chat.unread, onlyIfUnread: onlyIfUnread,
+                                                  latestPosition: conversation?.latestPosition,
+                                                  passedPosition: passedPosition) else { return }
         if chat.unread != 0 {
             chat.unread = 0
             chatList.upsert(chat)
@@ -247,6 +257,27 @@ final class MessagesState {
                 log.error("mark read failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+
+    /// Evidence belongs to this exact list lifetime, never the saved scroll anchor.
+    func reportViewport(_ source: Conversation, passedPosition position: Int?, isAtBottom: Bool) {
+        guard conversation === source else { return }
+        followsBottom = isAtBottom
+        if let position, position > (passedPosition ?? Int.min) {
+            passedPosition = position
+            markReadIfViewing(onlyIfUnread: true)
+        }
+    }
+
+    func clearViewport(_ source: Conversation) {
+        guard conversation === source else { return }
+        passedPosition = nil
+        followsBottom = false
+    }
+
+    func unread(in chatID: String) -> Int {
+        // Use observable snapshots, not the ignored ChatList, for view consumers.
+        (chats.first { $0.id == chatID } ?? hiddenChats.first { $0.id == chatID })?.unread ?? 0
     }
 
     // MARK: - 登出

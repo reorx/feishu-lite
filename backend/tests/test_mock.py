@@ -9,6 +9,49 @@ import pytest
 from feishu_lite.mock import Dataset, MockSource, create_mock_app
 
 
+@pytest.mark.asyncio
+async def test_injection_is_authenticated_mock_only_and_uses_push_pipeline(tmp_path):
+    from httpx import ASGITransport, AsyncClient
+    from feishu_lite.api import create_app
+
+    root = fixture(tmp_path / 'data')
+    original = (root / 'messages.json').read_bytes()
+    app = create_mock_app(Dataset.load(root), tmp_path / 'home', 'token')
+    async with app.router.lifespan_context(app):
+        service = app.state.chat
+        await service.sync_feed()
+        await service.mark_read('c')
+        queue = service.subscribe()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://mock') as client:
+            payload = {'chat_id': 'c', 'sender_id': 'a', 'text': 'injected'}
+            assert (await client.post('/mock/messages', json=payload)).status_code == 401
+            client.headers['Authorization'] = 'Bearer token'
+            response = await client.post('/mock/messages', json=payload)
+            assert response.status_code == 200
+            message = response.json()
+            assert message['position'] == 2 and not message['is_self']
+            while not queue.empty():
+                event, body = queue.get_nowait()
+                if event == 'message.new':
+                    break
+            assert event == 'message.new'
+            assert body['message']['id'] == message['id']
+            assert body['chat']['unread'] == 1
+            await service.sync_feed()
+            assert service.list_chats()[0].unread == 1
+            assert (await service.get_messages('c'))[-1].id == message['id']
+            assert (await client.post('/mock/messages', json={**payload, 'sender_id': 'missing'})).status_code == 404
+            assert (await client.post('/mock/messages', json={**payload, 'chat_id': 'missing'})).status_code == 404
+            assert (await client.post('/mock/messages', json={**payload, 'sender_id': 'me'})).status_code == 422
+        service.unsubscribe(queue)
+        production = create_app(service, 'token')
+        async with AsyncClient(
+            transport=ASGITransport(app=production), base_url='http://real', headers={'Authorization': 'Bearer token'}
+        ) as client:
+            assert (await client.post('/mock/messages', json=payload)).status_code == 404
+    assert (root / 'messages.json').read_bytes() == original
+
+
 def fixture(root):
     root.mkdir(exist_ok=True)
     chat = {

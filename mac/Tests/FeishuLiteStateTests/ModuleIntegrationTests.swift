@@ -103,6 +103,61 @@ private func waitUntil(_ condition: () -> Bool) async throws {
 @Suite(.serialized)
 @MainActor
 struct ModuleIntegrationTests {
+    @Test func unreadWaitsForViewportAndBottomPushDoesNotFlash() async throws {
+        LocalBackend.reset()
+        let recorder = NotificationRecorder()
+        let messages = MessagesState(connection: connection(), notifications: recorder)
+        var active = true
+        var module = AppModule.messages
+        messages.viewingContext = { [weak messages] in
+            ViewingContext(activeModule: module, isAppActive: active, isWindowVisible: true,
+                           selectedChatID: messages?.selectedChatID)
+        }
+        messages.handle(.chatUpdated(sampleChat()))
+        messages.selectedChatID = "chat"
+        try await waitUntil { messages.conversation?.hasLoaded == true }
+        let conversation = try #require(messages.conversation)
+        #expect(messages.unreadCount == 2)
+        #expect(recorder.cleared == 0)
+        messages.markReadIfViewing(onlyIfUnread: true)
+        #expect(messages.unreadCount == 2)
+        messages.reportViewport(conversation, passedPosition: 0, isAtBottom: false)
+        messages.markReadIfViewing(onlyIfUnread: true)
+        #expect(messages.unreadCount == 2)
+        messages.reportViewport(conversation, passedPosition: 1, isAtBottom: true)
+        try await waitUntil { LocalBackend.count("/chats/chat/read") == 1 }
+        #expect(messages.unreadCount == 0)
+        #expect(recorder.cleared == 1)
+        var counts: [Int] = []
+        messages.onUnreadCountChange = { counts.append($0) }
+        let next = Message(id: "next", chatID: "chat", position: 2, senderID: "sender", senderName: "测试",
+                           isSelf: false, createTime: 2, type: "text", text: "新消息", badged: true)
+        var chat = sampleChat(unread: 1)
+        chat.lastPosition = 2
+        messages.handle(.messageNew(message: next, chat: chat))
+        #expect(messages.unreadCount == 0)
+        #expect(counts.allSatisfy { $0 == 0 })
+        #expect(recorder.incoming == 0)
+        messages.clearViewport(conversation)
+        messages.handle(.chatUpdated(chat))
+        messages.markReadIfViewing(onlyIfUnread: true)
+        #expect(messages.unreadCount == 1)
+        messages.reportViewport(conversation, passedPosition: 1, isAtBottom: false)
+        messages.handle(.messageNew(message: next, chat: chat))
+        #expect(messages.unreadCount == 1)
+        #expect(recorder.incoming == 0)
+        active = false
+        messages.reportViewport(conversation, passedPosition: 2, isAtBottom: true)
+        #expect(messages.unreadCount == 1)
+        active = true
+        module = .email
+        messages.markReadIfViewing(onlyIfUnread: true)
+        #expect(messages.unreadCount == 1)
+        module = .messages
+        messages.markReadIfViewing(onlyIfUnread: true)
+        #expect(messages.unreadCount == 0)
+    }
+
     @Test func rapidlyReturningToMessagesDoesNotLoseLoginTaskOwnership() async throws {
         LocalBackend.reset()
         let login = LoginModel(connection: connection())
@@ -147,6 +202,7 @@ struct ModuleIntegrationTests {
         #expect(recorder.cleared == 0)
         let selected = messages.conversation
         module = .messages
+        messages.reportViewport(try #require(messages.conversation), passedPosition: 1, isAtBottom: true)
         messages.markReadIfViewing(onlyIfUnread: true)
         try await waitUntil { LocalBackend.count("/chats/chat/read") == 1 }
         #expect(messages.unreadCount == 0)

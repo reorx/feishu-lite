@@ -2,6 +2,22 @@ import Foundation
 import Testing
 @testable import FeishuLiteCore
 
+@Test func chatReadRequiresLatestRowToHavePassedViewport() {
+    let context = viewing(.messages)
+    #expect(!context.shouldMarkChatRead(chatID: "chat", hasLoaded: true, unread: 2, onlyIfUnread: true,
+                                       latestPosition: 10, passedPosition: nil))
+    #expect(!context.shouldMarkChatRead(chatID: "chat", hasLoaded: true, unread: 2, onlyIfUnread: true,
+                                       latestPosition: 10, passedPosition: 9))
+    #expect(context.shouldMarkChatRead(chatID: "chat", hasLoaded: true, unread: 2, onlyIfUnread: true,
+                                      latestPosition: 10, passedPosition: 10))
+    #expect(context.shouldMarkChatRead(chatID: "chat", hasLoaded: true, unread: 2, onlyIfUnread: true,
+                                      latestPosition: nil, passedPosition: nil))
+    for context in [viewing(.email), viewing(.messages, active: false), viewing(.messages, visible: false)] {
+        #expect(!context.shouldMarkChatRead(chatID: "chat", hasLoaded: true, unread: 2, onlyIfUnread: true,
+                                           latestPosition: 10, passedPosition: 10))
+    }
+}
+
 private func viewing(_ module: AppModule = .email, active: Bool = true, visible: Bool = true) -> ViewingContext {
     ViewingContext(activeModule: module, isAppActive: active, isWindowVisible: visible,
                    selectedChatID: "chat", selectedMail: .email(accountID: "account", folderID: "INBOX", messageID: "mail"))

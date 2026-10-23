@@ -41,6 +41,9 @@ private struct MessageScrollView: View {
     @State private var isRestoringScroll = true
     @State private var historyIsVisible = false
     @State private var visibleImageIDs: Set<String> = []
+    @State private var currentFrames: [String: CGRect] = [:]
+    @State private var restorationRequested = false
+    @State private var restorationAnchor = Self.bottomID
 
     var body: some View {
         GeometryReader { viewport in
@@ -68,6 +71,7 @@ private struct MessageScrollView: View {
                 .defaultScrollAnchor(.bottom)
                 .coordinateSpace(name: "message-list")
                 .onPreferenceChange(VisibleScrollRows.self) { frames in
+                    currentFrames = frames
                     // 普通栈确定所有行的尺寸，但图片仍只在进入 viewport 时下载。
                     let imageIDs = Set(conversation.rows.lazy.filter { $0.message.isViewableImage }.map(\.id))
                     let visibleImages = Set(frames.compactMap { id, frame in
@@ -79,7 +83,9 @@ private struct MessageScrollView: View {
                         $0.maxY > 0 && $0.minY < viewport.size.height
                     } ?? false
                     if historyIsVisible != historyVisible { historyIsVisible = historyVisible }
+                    finishRestoration(frames, height: viewport.size.height)
                     guard !isRestoringScroll else { return }
+                    reportViewport(frames, height: viewport.size.height)
                     let atBottom = frames[Self.bottomID].map {
                         $0.minY >= 0 && $0.maxY <= viewport.size.height + 1
                     } ?? false
@@ -94,19 +100,44 @@ private struct MessageScrollView: View {
                         messages.detailScrollAnchors[conversation.chatID] = id
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    let unread = messages.unread(in: conversation.chatID)
+                    if !isRestoringScroll, unread > 0,
+                       let latest = conversation.latestPosition,
+                       (messages.passedPosition ?? Int.min) < latest {
+                        Button("↓ \(UnreadCounts.label(for: unread) ?? "0") 条新消息") {
+                            proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .background(.regularMaterial, in: Capsule())
+                        .focusable(false)
+                        .accessibilityLabel("\(unread) 条新消息，滚到最新消息")
+                        .padding(.bottom, 12)
+                    }
+                }
                 .task(id: historyIsVisible && !isRestoringScroll) {
                     if historyIsVisible, !isRestoringScroll, !conversation.needsOlderContinuation {
                         await conversation.loadOlder()
                     }
                 }
                 .task {
-                    let anchor = messages.detailScrollAnchors[conversation.chatID] ?? Self.bottomID
+                    let saved = messages.detailScrollAnchors[conversation.chatID] ?? Self.bottomID
+                    let anchor = conversation.rows.contains { $0.id == saved } ? saved : Self.bottomID
+                    restorationAnchor = anchor
                     isAtBottom = anchor == Self.bottomID
                     await Task.yield()
                     proxy.scrollTo(anchor, anchor: isAtBottom ? .bottom : .top)
                     await Task.yield()
                     guard !Task.isCancelled else { return }
-                    isRestoringScroll = false
+                    restorationRequested = true
+                    finishRestoration(currentFrames, height: viewport.size.height)
+                }
+                .onDisappear {
+                    messages.clearViewport(conversation)
+                    isRestoringScroll = true
+                    restorationRequested = false
+                    currentFrames = [:]
                 }
                 .onChange(of: conversation.latestMessageID) {
                     // 正在翻历史时不打断；停在底部时跟着新消息走
@@ -127,6 +158,25 @@ private struct MessageScrollView: View {
                 }
             }
         }
+    }
+
+    private func finishRestoration(_ frames: [String: CGRect], height: CGFloat) {
+        guard isRestoringScroll, restorationRequested, height > 0,
+              let target = frames[restorationAnchor], let bottom = frames[Self.bottomID] else { return }
+        let bottomVisible = bottom.maxY <= height + 1
+        let restored = restorationAnchor == Self.bottomID ? bottomVisible
+            : target.minY >= -1 && (target.minY <= 1 || bottomVisible)
+        guard restored else { return }
+        isAtBottom = bottomVisible
+        isRestoringScroll = false
+        reportViewport(frames, height: height)
+    }
+
+    private func reportViewport(_ frames: [String: CGRect], height: CGFloat) {
+        let positions = Dictionary(uniqueKeysWithValues: conversation.rows.map { ($0.id, $0.message.position) })
+        let passed = VisibleScrollRows.passedPosition(in: frames, positions: positions, height: height)
+        let bottom = frames[Self.bottomID].map { $0.minY >= 0 && $0.maxY <= height + 1 } ?? false
+        messages.reportViewport(conversation, passedPosition: passed, isAtBottom: bottom)
     }
 }
 

@@ -192,6 +192,8 @@ private final class ChatErrorHTTP: URLProtocol {
         #expect(opened.hasLoaded)
         #expect(opened.loadError == nil)
         #expect(opened.rows.count == 1)
+        #expect(messages.chats.first?.unread == 2)
+        messages.reportViewport(opened, passedPosition: 90, isAtBottom: true)
         #expect(messages.chats.first?.unread == 0)
     }
 

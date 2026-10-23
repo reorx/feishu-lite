@@ -37,8 +37,10 @@ public struct ViewingContext: Equatable, Sendable {
 
     public var notificationContext: NotificationContext { NotificationContext(viewingChatID: viewingChatID) }
 
-    public func shouldMarkChatRead(chatID: String, hasLoaded: Bool, unread: Int, onlyIfUnread: Bool) -> Bool {
+    public func shouldMarkChatRead(chatID: String, hasLoaded: Bool, unread: Int, onlyIfUnread: Bool,
+                                   latestPosition: Int? = nil, passedPosition: Int? = nil) -> Bool {
         viewingChatID == chatID && hasLoaded && (!onlyIfUnread || unread > 0)
+            && (latestPosition == nil || passedPosition.map { $0 >= latestPosition! } == true)
     }
 
     public func shouldMarkMailRead(route: NotificationRoute, bodyLoaded: Bool) -> Bool {

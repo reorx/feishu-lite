@@ -1,6 +1,7 @@
 """Entry point: `feishu-lite-backend --port P` (token in FEISHU_LITE_TOKEN), or `feishu-lite-backend login`."""
 
 import argparse
+import json
 import asyncio
 import logging
 import os
@@ -56,13 +57,22 @@ def run_server(home: Path, port: int, mock_data=None) -> int:
 
     if mock_data is not None:
         from .mock import create_mock_app
+
         app = create_mock_app(mock_data, home, token)
+        # Disposable, private control descriptor; never produced by the real backend.
+        control = home / 'control.json'
+        control.touch(mode=0o600)
+        control.write_text(json.dumps({'url': f'http://127.0.0.1:{port}', 'token': token, 'pid': os.getpid()}))
     else:
         from .source import LarkxSource
+
         service = Service(LarkxSource(), Store(home / 'cache.db'))
         app = create_app(service, token, mail_path=home / 'mail.db')
-    server = BackendServer(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='info', access_log=False,
-                                          timeout_graceful_shutdown=.2))
+    server = BackendServer(
+        uvicorn.Config(
+            app, host='127.0.0.1', port=port, log_level='info', access_log=False, timeout_graceful_shutdown=0.2
+        )
+    )
     parent_pid = os.environ.get('FEISHU_LITE_PARENT_PID')
     asyncio.run(_serve(server, int(parent_pid) if parent_pid else None))
     return 0
@@ -135,6 +145,7 @@ def main():
         if args.command:
             parser.error('--mock-data cannot be combined with login')
         from .mock import Dataset
+
         previous_sigterm = signal.signal(signal.SIGTERM, _exit_mock_on_signal)
         try:
             data = Dataset.load(args.mock_data)

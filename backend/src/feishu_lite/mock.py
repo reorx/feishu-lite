@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from fastapi import HTTPException
 
 from .api import create_app
 from .mail.html import render_body
@@ -35,6 +36,12 @@ from .types import Chat, FeedItem, Message, User
 
 class FixtureModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
+
+
+class InjectMessage(FixtureModel):
+    chat_id: str
+    sender_id: str
+    text: str = Field(min_length=1)
 
 
 class RelativeTime(FixtureModel):
@@ -379,9 +386,39 @@ class MockMailService(MailService):
 def create_mock_app(data: Dataset, home: Path, token: str):
     home.mkdir(parents=True, exist_ok=True)
     service = Service(MockSource(data), Store(home / 'cache.db'))
-    return create_app(
+    app = create_app(
         service,
         token,
         mail_path=home / 'mail.db',
         mail_factory=lambda store, emit: MockMailService(store, data=data, emit=emit),
     )
+
+    @app.post('/mock/messages')
+    async def inject_message(body: InjectMessage) -> Message:
+        source = service.source
+        if body.chat_id not in source.chats or body.sender_id not in source.names:
+            raise HTTPException(404, 'unknown mock chat or sender')
+        if body.sender_id == source.me.id:
+            raise HTTPException(422, 'injection requires another sender')
+        chat = source.chats[body.chat_id]
+        message = Message(
+            id=f'mock-push-{uuid.uuid4().hex}',
+            chat_id=chat.id,
+            position=chat.last_position + 1,
+            sender_id=body.sender_id,
+            sender_name=source.names[body.sender_id],
+            is_self=False,
+            create_time=int(time.time()),
+            type='text',
+            text=body.text,
+            badged=True,
+        )
+        source.history[chat.id][message.position] = message
+        chat.last_position = message.position
+        chat.rank_time = chat.last_message_time = message.create_time
+        chat.unread += 1
+        # Same ingestion, deduplication, cache and SSE path as the real stream callback.
+        await service._on_push(message)
+        return message
+
+    return app

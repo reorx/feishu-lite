@@ -8,6 +8,15 @@ import FeishuLiteCore
 @MainActor
 @Suite(.serialized)
 struct ScrollAnchorTests {
+    @Test func passedRowsRequireTheirLowerEdgeIncludingTallAndAlreadyAboveRows() {
+        let frames = ["old": CGRect(x: 0, y: -100, width: 20, height: 50),
+                      "tall": CGRect(x: 0, y: -300, width: 20, height: 701),
+                      "new": CGRect(x: 0, y: 390, width: 20, height: 40)]
+        let positions = ["old": 1, "tall": 2, "new": 3]
+        #expect(VisibleScrollRows.passedPosition(in: frames, positions: positions, height: 399) == 1)
+        #expect(VisibleScrollRows.passedPosition(in: frames, positions: positions, height: 400) == 2)
+        #expect(VisibleScrollRows.passedPosition(in: frames, positions: positions, height: 430) == 3)
+    }
     private func settle(_ host: NSView) async throws {
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(35))
@@ -68,6 +77,48 @@ private func scrollMessage(_ position: Int, chatID: String = "chat-a") -> Messag
 }
 
 @MainActor extension ScrollAnchorTests {
+    @Test func restoringHistoryNeverReadsTransientBottomAndDisappearanceInvalidatesEvidence() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ScrollMessagesProtocol.self]
+        let connection = BackendConnection()
+        connection.client = BackendClient(endpoint: BackendEndpoint(baseURL: URL(string: "http://scroll.invalid")!, token: "synthetic"),
+                                          session: URLSession(configuration: config))
+        let messages = MessagesState(connection: connection, notifications: ScrollNotifications())
+        messages.viewingContext = { [weak messages] in
+            ViewingContext(activeModule: .messages, isAppActive: true, isWindowVisible: true,
+                           selectedChatID: messages?.selectedChatID)
+        }
+        let chat = Chat(id: "chat-a", name: "合成", type: .group, unread: 2, muted: false,
+                        lastMessagePreview: "", lastMessageTime: 1, lastPosition: 40)
+        messages.handle(.chatUpdated(chat))
+        messages.detailScrollAnchors[chat.id] = "chat-a-5"
+        messages.selectedChatID = chat.id
+        for _ in 0..<200 where messages.conversation?.hasLoaded != true { try await Task.sleep(for: .milliseconds(5)) }
+        let conversation = try #require(messages.conversation)
+        let host = NSHostingView(rootView: AnyView(ConversationView(conversation: conversation, title: "A", messages: messages)))
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { host.rootView = AnyView(EmptyView()); window.contentView = nil }
+        try await layout(host)
+        #expect(messages.unreadCount == 2)
+        #expect((messages.passedPosition ?? 40) < 40)
+        let view = try #require(scrollView(host))
+        scroll(view, to: view.documentView!.bounds.height - view.contentView.bounds.height)
+        try await layout(host)
+        #expect(messages.unreadCount == 0)
+        host.rootView = AnyView(EmptyView())
+        try await layout(host)
+        #expect(messages.passedPosition == nil)
+        messages.handle(.chatUpdated(chat))
+        messages.markReadIfViewing(onlyIfUnread: true)
+        #expect(messages.unreadCount == 2)
+        // Fresh opening at the remembered bottom must report even if geometry stays unchanged.
+        host.rootView = AnyView(ConversationView(conversation: conversation, title: "A", messages: messages))
+        try await layout(host)
+        #expect(messages.unreadCount == 0)
+    }
+
     private func scrollView(_ view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView, !(scroll.documentView is NSTextView) { return scroll }
         let candidates = view.subviews.compactMap { scrollView($0) }
