@@ -212,7 +212,7 @@ T1 的实际产出（详见 T1 总结和返工一节）：
 | T1 | 已签收（含 T1r 返工） | `scrollread-t1` / tab `w47:tA`（pane `w47:pD`） | `113bd96`、`883d4f2` | 已结束 |
 | T1r | 已签收 | `scrollread-t1r` / tab `w47:tB`（pane `w47:pE`） | `5808dc2` | 已结束 |
 | T2 | 已签收（用户接受未验证项；第 9 项转 T3）。`a55c0df` 交付。1、2、4、5、8 通过；9 失败（A→B→A 回到 A 跳到底并清未读）；3、6 后半、7、10、11 失焦或前提未成立，无法验证；`make test` 有 1 项邮件集成测试失败（`productionStreamConsumerMaintainsChatOrderDuringHeldMailStatusAndEndsCleanly`，`/mail/status` 次数断言），T1/T1r 时全绿 | `scrollread-t2` / tab `w47:tC`（pane `w47:pF`），context 44% | `a55c0df` | 已结束 |
-| T3 | 进行中（2026-10-23 派发） | `scrollread-t3` / tab `w47:tD`（pane `w47:pG`） | | |
+| T3 | 进行中（2026-10-23 派发） | `scrollread-t3` / tab `w47:tD`（pane `w47:pG`） | | `bh02u7pji` |
 
 审阅基线：`5808dc2`（T1、T1r 签收）。T2 的 `a55c0df` 只有总结，已审。
 
