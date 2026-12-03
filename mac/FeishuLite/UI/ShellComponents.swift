@@ -82,6 +82,20 @@ extension SidebarHeader where Actions == EmptyView {
     }
 }
 
+struct SidebarActionButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12))
+            .foregroundStyle(.primary.opacity(isEnabled ? 1 : 0.4))
+            .frame(width: 32, height: 20)
+            .background(.primary.opacity(configuration.isPressed ? 0.14 : 0.07),
+                        in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(.rect)
+    }
+}
+
 struct SidebarMoreMenu<Actions: View>: View {
     @ViewBuilder var actions: Actions
 
@@ -91,6 +105,8 @@ struct SidebarMoreMenu<Actions: View>: View {
         } label: {
             Image(systemName: "ellipsis")
         }
+        .menuStyle(.button)
+        .buttonStyle(SidebarActionButtonStyle())
         .menuIndicator(.hidden)
         .help("更多操作")
         .accessibilityLabel("更多操作")

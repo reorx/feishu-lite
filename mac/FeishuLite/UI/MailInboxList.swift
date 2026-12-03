@@ -25,7 +25,8 @@ struct MailInboxList: View {
                 .foregroundStyle(.secondary)
                 .help("本期仅读取收件箱，其他文件夹暂不支持读取")
             } actions: {
-                Button { mail.refreshInbox() } label: { Image(systemName:"arrow.clockwise") }
+                Button { mail.refreshInbox() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(SidebarActionButtonStyle())
                     .help("刷新收件箱（⌘R）").accessibilityLabel("刷新收件箱")
                     .disabled(!mail.canRefreshInbox)
                 SidebarMoreMenu {
