@@ -5,6 +5,7 @@ import SwiftUI
 struct EmailWorkspace: View {
     let mail: MailState
     let notifications: MailNotificationCoordinator
+    let notificationService: NotificationService
     let redetect: () -> Void
     @Binding var sidebarVisibility: NavigationSplitViewVisibility
     let switcher: ModuleSwitcher
@@ -14,7 +15,7 @@ struct EmailWorkspace: View {
     var body: some View {
         let status = mail.sidebarStatus(now: today)
         NavigationSplitView(columnVisibility: $sidebarVisibility) {
-            ModuleSidebar {
+            ModuleSidebar(notifications: notificationService) {
                 if mail.capability == .supported {
                     MailInboxList(mail: mail, status: status, switcher: switcher)
                 } else {
@@ -61,6 +62,19 @@ struct EmailWorkspace: View {
         .toolbar {
             CollapsedSidebarStatus(status: status, visibility: $sidebarVisibility)
         }
+        .confirmationDialog("将所有未读邮件标记为已读？", isPresented: confirmsMarkAllRead,
+                            titleVisibility: .visible, presenting: mail.pendingMarkAllRead) { _ in
+            Button("全部标为已读", role: .destructive) { mail.confirmMarkAllRead() }
+            Button("取消", role: .cancel) { mail.cancelMarkAllRead() }
+        } message: { target in
+            let scope = target.unreadStale ? "所有未读邮件" : "\(target.unreadCount) 封未读邮件"
+            Text("将把收件箱中的\(scope)在服务端一并标记为已读，此操作无法撤销。")
+        }
+        .onDisappear { mail.cancelMarkAllRead() }
+    }
+
+    private var confirmsMarkAllRead: Binding<Bool> {
+        Binding(get: { mail.pendingMarkAllRead != nil }, set: { if !$0 { mail.cancelMarkAllRead() } })
     }
 
     @ViewBuilder private var supportedDetail: some View {
@@ -108,7 +122,11 @@ extension MailState {
     var showsConfigurationForm: Bool { status?.mailAccountID == nil || showsConfiguration }
 
     func refreshInbox() {
-        Task { await sync(); await refreshReader() }
+        Task {
+            guard canRefreshInbox else { return }
+            await sync()
+            await refreshReader()
+        }
     }
 
     /// 侧栏状态行：连接状态一句话，地址和同步时间作次要信息，需要处理时附“检查配置”。
@@ -117,6 +135,15 @@ extension MailState {
         case .unknown: return SidebarStatus(tone: .neutral, text: "正在检测邮箱功能…")
         case .unsupported: return SidebarStatus(tone: .warning, text: "当前后端未提供邮箱功能")
         case .supported: break
+        }
+        if operation == .markingAllRead {
+            return SidebarStatus(tone: .healthy, text: "正在标记已读…", singleLine: true)
+        }
+        if let status, status.state == .online, !status.unreadStale,
+           let address = status.address, credentialIssue == nil, !hasUnsavedCredential,
+           errorMessage == nil, status.error == nil {
+            let text = status.lastSyncAt.map { address + " · " + ChatTimeFormat.messageLabel($0, now: now) } ?? address
+            return SidebarStatus(tone: .healthy, text: text, singleLine: true)
         }
         var tone: SidebarStatusTone
         switch status?.state {

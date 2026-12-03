@@ -1,4 +1,5 @@
 """C3a observable journeys: actual Store, synthetic IMAP, no HTTP wiring."""
+
 import asyncio
 import json
 import time
@@ -9,7 +10,7 @@ from pydantic import SecretStr
 
 from feishu_lite.mail.service import MailService
 from feishu_lite.mail.store import MailStore
-from feishu_lite.mail.types import MailCursor, MailError
+from feishu_lite.mail.types import MailCursor, MailError, MailKey
 from tests.mail.fake_imap import FakeMailbox
 
 PASSWORD = SecretStr('synthetic-service-secret')
@@ -82,6 +83,88 @@ async def test_gap_pages_count_entire_unseen_and_do_not_notify(setup):
     with pytest.raises(MailError, match='unsupported_folder'):
         await service.messages(folder='分类/中文')
     assert len(service.folders()) == 2
+
+
+async def test_read_all_batches_cover_uncached_history_and_preserve_new_arrivals(setup):
+    service, store, box, events = setup
+    box.uids = set(range(1, 205))
+    box.unread = box.uids.copy()
+    box.uidnext = 205
+    await configured(setup)
+    status = service.status()
+    assert status.sync_next == 205
+    assert store.cached_uids(status.mail_account_id, 'INBOX', 77) == set(range(105, 205))
+    box.add(205)
+    await service.refresh()
+    ids = await service.read_all(status.mail_account_id, 77, before_uid=status.sync_next)
+    assert [len(group) for name, group in box.calls if name == 'seen_batch'] == [100, 100, 4]
+    assert set(ids) == {
+        MailKey(account_id=status.mail_account_id, folder_id='INBOX', uidvalidity=77, uid=uid).id
+        for uid in range(1, 205)
+    }
+    assert box.unread == {205} and service.status().unread_count == 1
+    assert [item.key.uid for batch in service.status().pending for item in batch.items] == [205]
+    assert set([event for event in events if event.type == 'mail.updated'][-1].read_ids) == set(ids)
+
+    await service.read_all(status.mail_account_id, 77)
+    assert not box.unread and service.status().unread_count == 0
+    assert not service.status().pending
+    assert not any(item.unread for item in (await service.messages()).items)
+
+
+@pytest.mark.parametrize('error', ['mailbox_readonly', 'disconnected', 'command_timeout', 'seen_not_persisted'])
+async def test_read_all_reports_failure_and_reconciles_observed_partial_results(setup, error):
+    service, _, box, events = await configured(setup)
+    box.add(23)
+    await service.refresh()
+    status = service.status()
+    key = status.pending[0].items[0].key
+
+    async def partial_store(io):
+        if error != 'mailbox_readonly':
+            box.unread.remove(23)
+
+    if error == 'seen_not_persisted':
+        box.ignored_seen = {3, 9}
+    else:
+        box.hooks['seen_batch'] = partial_store
+        box.errors['seen_batch'] = error
+    with pytest.raises(MailError, match=error):
+        await service.read_all(status.mail_account_id, 77)
+    expected_unread = error == 'mailbox_readonly'
+    assert service.status().unread_count == (3 if expected_unread else 2)
+    assert service.summary(key.id).unread == expected_unread
+    assert bool(service.status().pending) == expected_unread
+    if not expected_unread:
+        assert key.id in [event for event in events if event.type == 'mail.updated'][-1].read_ids
+
+
+async def test_read_all_rejects_wrong_identity_and_offline_without_store(setup):
+    service, _, box, _ = await configured(setup)
+    account = service.status().mail_account_id
+    for account_id, validity, folder, error in [
+        ('wrong', 77, 'INBOX', 'account_mismatch'),
+        (account, 76, 'INBOX', 'stale_message'),
+        (account, 77, 'Archive', 'unsupported_folder'),
+    ]:
+        with pytest.raises(MailError, match=error):
+            await service.read_all(account_id, validity, folder=folder)
+    box.errors['connect'] = 'disconnected'
+    io = box.instances[-1]
+    io.failure = MailError('disconnected')
+    io.closed.set()
+    await until(lambda: service.status().state == 'offline')
+    with pytest.raises(MailError, match='offline'):
+        await service.read_all(account, 77)
+    assert not any(name == 'seen_batch' for name, _ in box.calls)
+
+
+async def test_read_all_reconciles_even_when_no_uid_is_below_bound(setup):
+    service, _, box, _ = await configured(setup)
+    box.unread.remove(3)
+    assert await service.read_all(service.status().mail_account_id, 77, before_uid=3) == []
+    assert service.status().unread_count == 1
+    assert not any(name == 'seen_batch' for name, _ in box.calls)
 
 
 async def test_pending_restart_ack_out_of_order_and_password_never_persisted(setup, tmp_path):

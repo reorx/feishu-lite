@@ -1,4 +1,5 @@
 """Controllable C2 contract fake; real SQLite belongs to the service tests."""
+
 import asyncio
 import uuid
 
@@ -22,6 +23,7 @@ class FakeMailbox:
         self.calls = []
         self.idle = True
         self.bad = set()
+        self.ignored_seen = set()
 
     def factory(self, config):
         io = FakeImap(self, config)
@@ -111,6 +113,14 @@ class FakeImap:
     async def mark_seen(self, key):
         result = await self.call('seen', None, key.uid)
         self.box.unread.discard(key.uid)
+        return result
+
+    async def mark_seen_batch(self, uidvalidity, uids, *, folder='INBOX'):
+        assert folder == 'INBOX' and len(uids) <= 100
+        if uidvalidity != self.box.validity:
+            raise MailError('stale_message')
+        result = await self.call('seen_batch', None, list(uids))
+        self.box.unread.difference_update(set(uids) - self.box.ignored_seen)
         return result
 
     async def stop(self):

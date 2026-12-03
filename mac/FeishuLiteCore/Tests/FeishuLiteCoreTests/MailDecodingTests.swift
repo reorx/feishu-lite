@@ -9,6 +9,15 @@ private func wire(_ key: String) throws -> Data {
 }
 
 struct MailDecodingTests {
+    @Test(arguments: [nil, 4_294_967_296] as [Int?])
+    func markAllReadWatermarkIsOptional(_ bound: Int?) throws {
+        let old = try wire("POST /mail/sync")
+        var payload = try #require(JSONSerialization.jsonObject(with: old) as? [String: Any])
+        payload["sync_next"] = bound
+        let status = try BackendJSON.decoder.decode(MailStatus.self, from: JSONSerialization.data(withJSONObject: payload))
+        #expect(status.syncNext == bound)
+    }
+
     @Test func realBackendSyntheticWireDecodesWithoutRebuildingIdentifiers() throws {
         let decoder = BackendJSON.decoder
         let empty = try decoder.decode(MailStatus.self, from: wire("GET /mail/status (unconfigured)"))

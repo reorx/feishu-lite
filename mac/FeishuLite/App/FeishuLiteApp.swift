@@ -53,6 +53,8 @@ struct ModuleCommands: Commands {
             Button("刷新") { appState.mail.refreshInbox() }
                 .keyboardShortcut("r")
                 .disabled(appState.status == nil || appState.activeModule != .email || !appState.mail.canRefreshInbox)
+            Button("全部标为已读…") { appState.mail.requestMarkAllRead() }
+                .disabled(appState.status == nil || appState.activeModule != .email || !appState.mail.canMarkAllRead)
             Divider()
         }
     }

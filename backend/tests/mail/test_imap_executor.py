@@ -338,6 +338,44 @@ async def test_select_returned_readonly_blocks_store_even_when_write_was_request
             await client.stop()
 
 
+async def test_mark_seen_batch_writes_one_uid_set_and_preserves_other_flags():
+    async with imap_server(idle=False) as server:
+        server.flags[4] = set()
+        client = adapter(server)
+        try:
+            await ready(client)
+            await client.mark_seen_batch(77, [3, 4, 9])
+            assert (await client.unseen()).value == []
+            assert server.flags[3] == {b'\\Seen', b'\\Flagged'}
+            stores = [command for command in server.commands if b'UID STORE' in command]
+            assert len(stores) == 1
+            assert b'UID STORE 3,4,9 +FLAGS.SILENT (\\Seen)' in stores[0]
+        finally:
+            await client.stop()
+
+
+@pytest.mark.parametrize(
+    'readonly,validity,uids,folder,error',
+    [
+        (True, 77, [3, 9], 'INBOX', 'mailbox_readonly'),
+        (False, 76, [3, 9], 'INBOX', 'stale_message'),
+        (False, 77, [3, 9], 'Archive', 'unsupported_folder'),
+        (False, 77, list(range(1, 102)), 'INBOX', 'invalid_batch'),
+    ],
+)
+async def test_mark_seen_batch_checks_selection_before_store(readonly, validity, uids, folder, error):
+    async with imap_server(readonly=readonly, idle=False) as server:
+        client = adapter(server)
+        try:
+            await ready(client)
+            with pytest.raises(MailError, match=error):
+                await client.mark_seen_batch(validity, uids, folder=folder)
+            await client.mark_seen_batch(77, [])
+            assert not any(b'UID STORE' in command for command in server.commands)
+        finally:
+            await client.stop()
+
+
 async def test_summary_seen_flag_is_case_insensitive():
     async with imap_server(idle=False) as server:
         server.flags[9] = {b'\\sEEN'}

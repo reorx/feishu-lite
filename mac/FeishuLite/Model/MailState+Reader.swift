@@ -243,7 +243,7 @@ struct MailRenderToken: Equatable {
     }
 
     func reevaluateViewing() {
-        guard !isReading, status?.state == .online, let route = displayedBodyRoute,
+        guard !isReading, operation != .markingAllRead, status?.state == .online, let route = displayedBodyRoute,
               viewingContext?().shouldMarkMailRead(route:route,bodyLoaded:true) == true,
               let token = displayedToken, selectedSummary?.unread == true,
               !readAttempts.contains(token.identity) else { return }
@@ -310,8 +310,12 @@ struct MailRenderToken: Equatable {
         guard !ids.isEmpty else { return }
         if let account = status?.mailAccountID { onReadIDs?(ids, account) }
         removePendingMembers(ids)
-        for i in items.indices where ids.contains(items[i].id) { items[i].unread = false }
-        if let id = selectedSummary?.id, ids.contains(id) { selectedSummary?.unread = false }
+        let readIDs = Set(ids)
+        for i in items.indices where readIDs.contains(items[i].id) { items[i].unread = false }
+        if let id = selectedSummary?.id, readIDs.contains(id) {
+            selectedSummary?.unread = false
+            readError = nil
+        }
     }
     private func readerError(_ error: Error, body: Bool) -> String {
         if let api = error as? MailAPIError {

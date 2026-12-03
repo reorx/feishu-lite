@@ -33,15 +33,18 @@ struct SidebarStatus {
     var error: String?
     /// 需要用户处理时的入口
     var action: InlineAction?
+    var singleLine = false
 }
 
 /// 两个模块共用的侧栏容器；模块切换由内容的头部承载。
 struct ModuleSidebar<Content: View>: View {
+    let notifications: NotificationService
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(spacing: 0) {
             content
+            NotificationPermissionBar(notifications: notifications)
         }
         .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 420)
     }
@@ -79,6 +82,88 @@ extension SidebarHeader where Actions == EmptyView {
     }
 }
 
+struct SidebarMoreMenu<Actions: View>: View {
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        Menu {
+            actions
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuIndicator(.hidden)
+        .help("更多操作")
+        .accessibilityLabel("更多操作")
+    }
+}
+
+enum SidebarListStyle {
+    static let horizontal: CGFloat = 6
+    static let top: CGFloat = 6
+    static let bottom: CGFloat = 8
+    static let rowSpacing: CGFloat = 2
+    static let rowHorizontal: CGFloat = 8
+    static let rowVertical: CGFloat = 6
+    static let cornerRadius: CGFloat = 8
+
+    static func secondary(selected: Bool) -> AnyShapeStyle {
+        selected ? AnyShapeStyle(Color.white.opacity(0.88)) : AnyShapeStyle(.secondary)
+    }
+}
+
+struct SidebarRows<Rows: View>: View {
+    @ViewBuilder var rows: Rows
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: SidebarListStyle.rowSpacing) {
+                rows
+            }
+            .padding(.horizontal, SidebarListStyle.horizontal)
+            .padding(.top, SidebarListStyle.top)
+            .padding(.bottom, SidebarListStyle.bottom)
+        }
+    }
+}
+
+struct SidebarSelectableRow<Label: View>: View {
+    let isSelected: Bool
+    let select: () -> Void
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        Button(action: select) {
+            label
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .padding(.horizontal, SidebarListStyle.rowHorizontal)
+                .padding(.vertical, SidebarListStyle.rowVertical)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .background(isSelected ? Color.accentColor : Color.clear,
+                    in: RoundedRectangle(cornerRadius: SidebarListStyle.cornerRadius))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// 系统拒绝通知授权后，引导用户去系统设置。
+struct NotificationPermissionBar: View {
+    let notifications: NotificationService
+
+    var body: some View {
+        if notifications.isDenied {
+            VStack(spacing: 0) {
+                Divider()
+                NoticeBar(tone: .warning, systemImage: "bell.slash", title: "通知未开启，收不到新提醒",
+                          action: InlineAction(title: "去开启") { notifications.openSystemSettings() })
+                    .font(.caption)
+                    .controlSize(.small)
+            }
+        }
+    }
+}
+
 /// 彩色圆点加一句话；需要用户处理时附一个按钮。宽度撑满、左对齐，内容变化时不会左右跳。
 struct SidebarStatusRow: View {
     let status: SidebarStatus
@@ -93,7 +178,9 @@ struct SidebarStatusRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(status.text)
                     .foregroundStyle(status.tone == .error ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                    .lineLimit(3)
+                    .lineLimit(status.singleLine ? 1 : 3)
+                    .truncationMode(status.singleLine ? .middle : .tail)
+                    .help(status.singleLine ? status.text : "")
                 if let detail = status.detail {
                     Text(detail)
                         .foregroundStyle(.tertiary)

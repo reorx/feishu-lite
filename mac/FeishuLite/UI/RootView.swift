@@ -36,6 +36,7 @@ struct RootView: View {
                              switcher: moduleSwitcher)
                 case .email:
                     EmailWorkspace(mail: appState.mail, notifications: appState.mailNotifications,
+                                   notificationService: appState.notifications,
                                    redetect: appState.retryBackendInstallation,
                                    sidebarVisibility: $sidebarVisibility,
                                    switcher: moduleSwitcher)

@@ -1,4 +1,5 @@
 """Shared mail contracts; identifiers are versioned, canonical and URL-path safe."""
+
 import base64
 import binascii
 import json
@@ -250,6 +251,7 @@ class MailStatus(MailModel):
     state: Literal['unconfigured', 'credential_missing', 'connecting', 'online', 'offline', 'auth_failed']
     generation: int = 0
     uidvalidity: UID | None = None
+    sync_next: UIDNext | None = None
     last_sync_at: int | None = None
     unread_count: int = 0
     unread_stale: bool = True
@@ -294,6 +296,13 @@ class MailAckRequest(MailModel):
     mail_account_id: Identifier
     uidvalidity: UID
     batch_id: Identifier
+
+
+class MailReadAllRequest(MailModel):
+    mail_account_id: Identifier
+    folder: Identifier = 'INBOX'
+    uidvalidity: UID
+    before_uid: UIDNext | None = None
 
 
 class MailReadResult(MailModel):

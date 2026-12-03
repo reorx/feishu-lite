@@ -1,4 +1,5 @@
 """Mail HTTP boundary: typed wire models, safe errors and caller cancellation."""
+
 import asyncio
 import logging
 
@@ -8,10 +9,22 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException
 
-from .types import (MailAccountChange, MailAccountRequest, MailAckRequest,
-                    MailAPIError, MailBody, MailConnectionTest,
-                    MailCredentialRequest, MailError, MailFolder, MailPage,
-                    MailReadResult, MailStatus, MailSummary)
+from .types import (
+    MailAccountChange,
+    MailAccountRequest,
+    MailAckRequest,
+    MailAPIError,
+    MailBody,
+    MailConnectionTest,
+    MailCredentialRequest,
+    MailError,
+    MailFolder,
+    MailPage,
+    MailReadAllRequest,
+    MailReadResult,
+    MailStatus,
+    MailSummary,
+)
 
 log = logging.getLogger(__name__)
 MAIL_REQUEST_TIMEOUT = 30.0
@@ -123,6 +136,14 @@ async def folders(request: Request) -> list[MailFolder]:
 @router.get('/messages')
 async def messages(request: Request, folder: str = 'INBOX', cursor: str | None = None) -> MailPage:
     return await request.app.state.mail.messages(folder=folder, cursor=cursor)
+
+
+@router.post('/messages/read-all')
+async def read_all(request: Request, body: MailReadAllRequest) -> MailReadResult:
+    ids = await request.app.state.mail.read_all(
+        body.mail_account_id, body.uidvalidity, folder=body.folder, before_uid=body.before_uid
+    )
+    return MailReadResult(read_ids=ids)
 
 
 @router.get('/messages/{message_id}')

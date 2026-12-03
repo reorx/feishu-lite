@@ -21,6 +21,7 @@ from .mail.types import (
     ImapIdentity,
     ImapResult,
     MailBody,
+    MailError,
     MailFolder,
     MailHeaders,
     MailKey,
@@ -364,6 +365,14 @@ class MockImap:
 
     async def mark_seen(self, key):
         self.box.unread.discard(key.uid)
+        return self.result(None)
+
+    async def mark_seen_batch(self, uidvalidity, uids, *, folder='INBOX'):
+        if folder != 'INBOX':
+            raise MailError('unsupported_folder')
+        if uidvalidity != 1:
+            raise MailError('stale_message')
+        self.box.unread.difference_update(uids)
         return self.result(None)
 
     async def stop(self):

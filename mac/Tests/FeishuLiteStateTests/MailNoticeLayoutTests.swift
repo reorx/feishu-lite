@@ -9,8 +9,11 @@ import FeishuLiteCore
 }
 
 /// 生产外壳传入的是真实切换控件；这里用同一个组件和固定计数，让侧栏头部高度和 App 一致。
-@MainActor func emailWorkspace(_ mail: MailState, _ notifications: MailNotificationCoordinator) -> some View {
-    EmailWorkspace(mail: mail, notifications: notifications, redetect: {}, sidebarVisibility: .constant(.all),
+@MainActor func emailWorkspace(_ mail: MailState, _ notifications: MailNotificationCoordinator,
+                               notificationService: NotificationService? = nil) -> some View {
+    EmailWorkspace(mail: mail, notifications: notifications,
+                   notificationService: notificationService ?? NotificationService(notificationCenter: NotificationCenterRecorder()),
+                   redetect: {}, sidebarVisibility: .constant(.all),
                    switcher: ModuleSwitcher(activeModule: .email, counts: UnreadCounts(messages: 3, email: 7), select: { _ in }))
 }
 
@@ -37,6 +40,32 @@ import FeishuLiteCore
 }
 
 @MainActor extension MailReaderTests {
+    @Test func deniedNotificationPermissionTakesSidebarSpaceInEmail() async throws {
+        let (mail, prefs, suite) = await reader()
+        defer { prefs.removePersistentDomain(forName: suite); mail.stopReader() }
+        await mail.waitForReaderWork()
+        let center = NotificationCenterRecorder()
+        let service = NotificationService(notificationCenter: center)
+        let notifications = MailNotificationCoordinator(mail: mail, notifications: service, preferences: prefs)
+        let host = NSHostingView(rootView: AnyView(emailWorkspace(mail, notifications, notificationService: service)))
+        defer { notifications.stop(); host.rootView = AnyView(EmptyView()) }
+        host.frame = NSRect(x: 0, y: 0, width: 800, height: 460)
+        await mail.selectMessage("mail-105")
+        for _ in 0..<10 { host.layoutSubtreeIfNeeded(); await Task.yield() }
+        let allowed = try NoticeGeometry(host)
+        center.permission = .disabled
+        await service.refreshAuthorization()
+        #expect(service.isDenied)
+        host.rootView = AnyView(EmptyView())
+        host.layoutSubtreeIfNeeded()
+        host.rootView = AnyView(emailWorkspace(mail, notifications, notificationService: service))
+        for _ in 0..<10 { host.layoutSubtreeIfNeeded(); await Task.yield() }
+        let denied = try NoticeGeometry(host)
+        #expect(denied.split == allowed.split)
+        #expect(denied.sidebarList.height < allowed.sidebarList.height)
+        #expect(denied.detailTop == allowed.detailTop)
+    }
+
     // U1-17：提示条移到详情栏顶部。分栏和侧栏不再被整体往下推，提示条在详情栏里占自己的高度，
     // 文字放大时跟着变高；仍然不额外请求正文或列表，也不 read/ack/投递（R3 的约束）。
     @Test(arguments: [CGSize(width: 800, height: 460), CGSize(width: 980, height: 628)], [1, 2048])

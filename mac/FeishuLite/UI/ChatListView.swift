@@ -2,7 +2,7 @@ import FeishuLiteCore
 import SwiftUI
 
 struct ChatListView: View {
-    @Bindable var messages: MessagesState
+    let messages: MessagesState
     let status: SidebarStatus
     let switcher: ModuleSwitcher
     @State private var isManaging = false
@@ -47,7 +47,7 @@ struct ChatListView: View {
                         .task(id: messages.showsHiddenChats) {
                             isRestoringScroll = true
                             await Task.yield()
-                            if let id = messages.listScrollAnchors[messages.showsHiddenChats] {
+                            if let id = messages.listScrollAnchors[messages.showsHiddenChats], id != chats.first?.id {
                                 proxy.scrollTo(id, anchor: .top)
                             }
                             await Task.yield()
@@ -55,6 +55,7 @@ struct ChatListView: View {
                             isRestoringScroll = false
                         }
                 }
+                .id(messages.showsHiddenChats)
             }
             if isManaging {
                 Divider()
@@ -74,22 +75,24 @@ struct ChatListView: View {
         .onChange(of: chats.map(\.id)) { _, ids in selectedIDs.formIntersection(ids) }
     }
 
-    @ViewBuilder
     private var chatList: some View {
-        if isManaging {
-            List(chats) { chat in
-                ManagedChatRow(chat: chat, isSelected: selectedIDs.contains(chat.id)) {
-                    if selectedIDs.contains(chat.id) { selectedIDs.remove(chat.id) }
-                    else { selectedIDs.insert(chat.id) }
+        SidebarRows {
+            ForEach(chats) { chat in
+                Group {
+                    if isManaging {
+                        ManagedChatRow(chat: chat, isSelected: selectedIDs.contains(chat.id)) {
+                            if selectedIDs.contains(chat.id) { selectedIDs.remove(chat.id) }
+                            else { selectedIDs.insert(chat.id) }
+                        }
+                    } else {
+                        let selected = messages.selectedChatID == chat.id
+                        SidebarSelectableRow(isSelected: selected, select: { messages.selectedChatID = chat.id }) {
+                            ChatRowView(chat: chat, isSelected: selected)
+                        }
+                    }
                 }
                 .id(chat.id)
                 .trackScrollRow(chat.id, space: "chat-list")
-            }
-        } else {
-            List(chats, selection: $messages.selectedChatID) { chat in
-                ChatRowView(chat: chat)
-                    .id(chat.id)
-                    .trackScrollRow(chat.id, space: "chat-list")
             }
         }
     }
@@ -105,8 +108,13 @@ struct ChatListView: View {
                 .disabled(chats.isEmpty)
                 Button("完成") { endManagement() }
             } else {
-                Button("管理") { isManaging = true }
-                    .disabled(chats.isEmpty)
+                SidebarMoreMenu {
+                    Button("管理会话") { isManaging = true }
+                        .disabled(chats.isEmpty)
+                    Divider()
+                    Button("退出登录…") { messages.isConfirmingLogout = true }
+                        .disabled(!messages.isLoggedIn)
+                }
             }
         }
     }
@@ -174,8 +182,11 @@ private struct ManagedChatRow: View {
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.45)))
                     .frame(width: 20)
-                ChatRowView(chat: chat)
+                ChatRowView(chat: chat, isSelected: false)
             }
+            .padding(.horizontal, SidebarListStyle.rowHorizontal)
+            .padding(.vertical, SidebarListStyle.rowVertical)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -187,6 +198,7 @@ private struct ManagedChatRow: View {
 
 private struct ChatRowView: View {
     let chat: Chat
+    let isSelected: Bool
 
     @Environment(\.today) private var today
 
@@ -202,33 +214,38 @@ private struct ChatRowView: View {
                     if chat.muted {
                         Image(systemName: "bell.slash.fill")
                             .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(SidebarListStyle.secondary(selected: isSelected))
                             .accessibilityLabel("免打扰")
                     }
                     Spacer(minLength: 4)
                     Text(ChatTimeFormat.listLabel(chat.lastMessageTime, now: today))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SidebarListStyle.secondary(selected: isSelected))
                 }
                 HStack(spacing: 4) {
                     Text(chat.lastMessagePreview.isEmpty ? " " : chat.lastMessagePreview)
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SidebarListStyle.secondary(selected: isSelected))
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if chat.unread > 0 {
-                        UnreadBadge(count: chat.unread, muted: chat.muted)
+                        UnreadBadge(count: chat.unread, muted: chat.muted, onAccent: isSelected)
                     }
                 }
             }
         }
-        .padding(.vertical, 4)
     }
 }
 
 struct UnreadBadge: View {
     let count: Int
     let muted: Bool
+    var onAccent = false
+
+    private var background: Color {
+        guard muted else { return .red }
+        return onAccent ? .white.opacity(0.28) : .gray
+    }
 
     var body: some View {
         Text(UnreadCounts.label(for: count) ?? "")
@@ -236,7 +253,7 @@ struct UnreadBadge: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
-            .background(muted ? Color.gray : Color.red, in: .capsule)
+            .background(background, in: .capsule)
             .accessibilityLabel("\(count) 条未读")
     }
 }

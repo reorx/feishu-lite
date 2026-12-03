@@ -122,6 +122,7 @@ public struct MailStatus: Codable, Equatable, Sendable {
     public var state: MailConnectionState
     public var generation: Int
     public var uidvalidity: Int?
+    public var syncNext: Int?
     /// Unix 秒，保留 wire 整数；转换 Date 只用于展示。
     public var lastSyncAt: Int?
     public var unreadCount: Int
@@ -130,13 +131,14 @@ public struct MailStatus: Codable, Equatable, Sendable {
     public var error: String?
     enum CodingKeys: String, CodingKey {
         case mailAccountID = "mail_account_id", address, state, generation, uidvalidity
+        case syncNext = "sync_next"
         case lastSyncAt = "last_sync_at", unreadCount = "unread_count", unreadStale = "unread_stale", pending, error
     }
     public init(mailAccountID: String? = nil, address: String? = nil, state: MailConnectionState = .unconfigured,
-                generation: Int = 0, uidvalidity: Int? = nil, lastSyncAt: Int? = nil,
+                generation: Int = 0, uidvalidity: Int? = nil, syncNext: Int? = nil, lastSyncAt: Int? = nil,
                 unreadCount: Int = 0, unreadStale: Bool = true, pending: [MailNotification] = [], error: String? = nil) {
         self.mailAccountID = mailAccountID; self.address = address; self.state = state; self.generation = generation
-        self.uidvalidity = uidvalidity; self.lastSyncAt = lastSyncAt; self.unreadCount = unreadCount
+        self.uidvalidity = uidvalidity; self.syncNext = syncNext; self.lastSyncAt = lastSyncAt; self.unreadCount = unreadCount
         self.unreadStale = unreadStale; self.pending = pending; self.error = error
     }
 }

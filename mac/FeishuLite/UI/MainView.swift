@@ -11,14 +11,11 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $sidebarVisibility) {
-            ModuleSidebar {
+            ModuleSidebar(notifications: appState.notifications) {
                 if isLoggedOut {
                     LoggedOutSidebar(status: status, switcher: switcher)
                 } else {
                     ChatListView(messages: appState.messages, status: status, switcher: switcher)
-                        .safeAreaInset(edge: .bottom, spacing: 0) {
-                            NotificationPermissionBar(notifications: appState.notifications)
-                        }
                 }
             }
             .toolbar {
@@ -56,27 +53,18 @@ private struct LoggedOutSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SidebarHeader(status: status) { switcher }
+            SidebarHeader(status: status) {
+                switcher
+            } actions: {
+                SidebarMoreMenu {
+                    Button("管理会话") {}.disabled(true)
+                    Divider()
+                    Button("退出登录…") {}.disabled(true)
+                }
+            }
             Divider()
             ListEmptyState(systemImage: "qrcode", title: "扫码登录后显示会话")
                 .frame(maxHeight: .infinity)
-        }
-    }
-}
-
-/// 通知被关掉时的提示。系统不会再弹授权，只能引导用户去系统设置里打开。
-private struct NotificationPermissionBar: View {
-    let notifications: NotificationService
-
-    var body: some View {
-        if notifications.isDenied {
-            VStack(spacing: 0) {
-                Divider()
-                NoticeBar(tone: .warning, systemImage: "bell.slash", title: "通知未开启，收不到新消息提醒",
-                          action: InlineAction(title: "去开启") { notifications.openSystemSettings() })
-                    .font(.caption)
-                    .controlSize(.small)
-            }
         }
     }
 }

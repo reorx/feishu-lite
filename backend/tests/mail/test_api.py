@@ -1,4 +1,5 @@
 """Wire contracts through real loopback HTTP/SSE, isolated SQLite and C2 fakes."""
+
 import asyncio
 from contextlib import asynccontextmanager
 
@@ -84,12 +85,24 @@ async def test_chat_logged_out_can_configure_mail_and_stream_both_domains(wire):
     assert mail.status().pending
 
 
-@pytest.mark.parametrize('method,path', [
-    ('GET','/mail/status'), ('POST','/mail/account/test'), ('PUT','/mail/account'),
-    ('PUT','/mail/account/credential'), ('DELETE','/mail/account'), ('GET','/mail/folders'),
-    ('GET','/mail/messages'), ('GET','/mail/messages/synthetic'), ('POST','/mail/messages/synthetic/read'),
-    ('POST','/mail/sync'), ('POST','/mail/notifications/ack'), ('GET','/events'),
-])
+@pytest.mark.parametrize(
+    'method,path',
+    [
+        ('GET', '/mail/status'),
+        ('POST', '/mail/account/test'),
+        ('PUT', '/mail/account'),
+        ('PUT', '/mail/account/credential'),
+        ('DELETE', '/mail/account'),
+        ('GET', '/mail/folders'),
+        ('GET', '/mail/messages'),
+        ('GET', '/mail/messages/synthetic'),
+        ('POST', '/mail/messages/synthetic/read'),
+        ('POST', '/mail/messages/read-all'),
+        ('POST', '/mail/sync'),
+        ('POST', '/mail/notifications/ack'),
+        ('GET', '/events'),
+    ],
+)
 @pytest.mark.parametrize('authorization', [None, 'Bearer wrong'])
 async def test_token_required_for_every_mail_route(wire, method, path, authorization):
     client, _, _, _, box = wire
@@ -149,6 +162,23 @@ async def test_read_body_paging_folders_and_account_removal(wire):
     removed = (await client.delete('/mail/account')).json()
     assert removed['removed_account_id'] == changed['account']['id']
     assert mail.status().state == 'unconfigured' and chat.store.get_chat('synthetic') is None
+
+
+async def test_read_all_wire_uses_snapshot_and_returns_read_ids(wire):
+    client, _, _, _, box = wire
+    account = await configured(client)
+    status = (await client.get('/mail/status')).json()
+    assert status.get('sync_next') == 23
+    box.add(23)
+    payload = {'mail_account_id': account, 'uidvalidity': 77, 'before_uid': status['sync_next']}
+    invalid = await client.post('/mail/messages/read-all', json=payload | {'before_uid': 0})
+    assert invalid.status_code == 422 and invalid.json()['code'] == 'invalid_request'
+    response = await client.post('/mail/messages/read-all', json=payload)
+    expected = {MailKey(account_id=account, folder_id='INBOX', uidvalidity=77, uid=uid).id for uid in (3, 9)}
+    assert response.status_code == 200
+    assert set(response.json()['read_ids']) == expected
+    assert box.unread == {23}
+    assert (await client.get('/mail/status')).json()['unread_count'] == 1
 
 
 async def test_test_connection_does_not_save_and_auth_failure_does_not_logout_chat(wire):

@@ -4,6 +4,7 @@ The caller owns Store creation/closure on this event loop. C2 owns protocol and
 MIME work. One runner coalesces refresh/IDLE/periodic work; user body/Seen calls
 use C2's priority queue. Every awaited result is fenced before SQLite or emit.
 """
+
 import asyncio
 import time
 import uuid
@@ -92,14 +93,19 @@ class MailService:
 
     def status(self) -> MailStatus:
         state = self._sync_state()
-        return MailStatus(mail_account_id=self.account.id if self.account else None,
-                          address=self.account.address if self.account else None,
-                          state=self.state, generation=self.generation,
-                          uidvalidity=state.uidvalidity if state else None,
-                          last_sync_at=state.checked_at if state else None,
-                          unread_count=state.unread_count if state else 0,
-                          unread_stale=self.state != 'online', pending=self._notifications(),
-                          error=self.error)
+        return MailStatus(
+            mail_account_id=self.account.id if self.account else None,
+            address=self.account.address if self.account else None,
+            state=self.state,
+            generation=self.generation,
+            uidvalidity=state.uidvalidity if state else None,
+            sync_next=state.sync_next if state else None,
+            last_sync_at=state.checked_at if state else None,
+            unread_count=state.unread_count if state else 0,
+            unread_stale=self.state != 'online',
+            pending=self._notifications(),
+            error=self.error,
+        )
 
     def _event(self, kind, **fields):
         state = self._sync_state()
@@ -612,6 +618,60 @@ class MailService:
         self.unseen_revision += 1
         ids = [k.id for k in changed]
         self.emit(self._event('mail.updated', read_ids=ids))
+        self._emit_status()
+        return ids
+
+    async def read_all(
+        self, account_id: str, uidvalidity: int, *, folder: str = 'INBOX', before_uid: int | None = None
+    ) -> list[str]:
+        epoch = self.epoch
+        async with self.read_lock:
+            self._check_epoch(epoch)
+            self._require_account(account_id)
+            if folder != 'INBOX':
+                raise MailError('unsupported_folder')
+            io = self._require_online()
+            state = self._sync_state()
+            if state is None or state.uidvalidity != uidvalidity:
+                raise MailError('stale_message')
+            bound = state.sync_next if before_uid is None else min(before_uid, state.sync_next)
+            unseen = set(self._value(io, await io.unseen(), epoch, uidvalidity))
+            targets = {uid for uid in unseen if uid < bound}
+
+            try:
+                for group in chunks(sorted(targets)):
+                    self._value(io, await io.mark_seen_batch(uidvalidity, group), epoch, uidvalidity)
+                if targets:
+                    unseen = set(self._value(io, await io.unseen(), epoch, uidvalidity))
+            except MailError as error:
+                if error.code not in {'mailbox_readonly', 'stale_message', 'stale_request'}:
+                    try:
+                        unseen = set(self._value(io, await io.unseen(), epoch, uidvalidity))
+                        self._replace_unseen_after_bulk_read(account_id, uidvalidity, targets, unseen)
+                    except MailError:
+                        self.wake.set()
+                raise
+            except asyncio.CancelledError:
+                # An in-flight STORE can complete after its waiter is gone.
+                self.wake.set()
+                raise
+
+            ids = self._replace_unseen_after_bulk_read(account_id, uidvalidity, targets, unseen)
+            if targets & unseen:
+                raise MailError('seen_not_persisted')
+            return ids if targets else []
+
+    def _replace_unseen_after_bulk_read(self, account_id, uidvalidity, targets, unseen):
+        changed = self.store.replace_unseen(account_id, 'INBOX', uidvalidity, unseen, checked_at=int(self.clock()))
+        self.unseen_revision += 1
+        # Historical unread messages may have no cached summary yet.
+        read_uids = {key.uid for key in changed} | (targets - unseen)
+        ids = [
+            MailKey(account_id=account_id, folder_id='INBOX', uidvalidity=uidvalidity, uid=uid).id
+            for uid in sorted(read_uids)
+        ]
+        if ids:
+            self.emit(self._event('mail.updated', read_ids=ids))
         self._emit_status()
         return ids
 

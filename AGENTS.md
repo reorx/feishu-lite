@@ -36,6 +36,8 @@ Messages / Email 双模块和单邮箱阅读器已实现并完成验收：列出
 
 邮件实现的不变量：SQLite/emit 只在事件循环线程使用，IMAP/MIME 工作线程不能访问 Store；DNS stop_timeout 后必须等待旧所有者 closed 才新建网络实例；后端密码只留内存，正文 GET 没有已读副作用，邮件错误不使用聊天 409；页外路由用鉴权 `GET /mail/messages/{id}/summary` 取缓存摘要，不联网、不写 Seen；正文可见证据来自 `mail.displayedBodyRoute`，不是 pending 或裸选择；未知通知 intent 不重弹、不 ack，保留 pending 并提供明确的再次提醒入口。Debug 与 Release 用不同的钥匙串 service（Release 保留旧 service），缺失时要求重新输入，不回退、不迁移；密码写失败只留 App 内存，旧条目删除失败只持久化账号 id，以便重建后精确重试。
 
+Email 批量已读以打开确认框时的账号、UIDVALIDITY 和同步水位限制范围，按服务端整箱未读对账后更新列表、未读数和通知。改写入或确认范围前读 `kb/docs/email-foundation.md`。
+
 Sparkle 与按版本准备后端已接入，验证和待发布验收见 `kb/sessions/2026-10-23-sparkle-updates.md`。旧版需要先通过 Cask/DMG 升级一次才能获得应用内更新。
 
 ## 文档

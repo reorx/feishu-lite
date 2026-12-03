@@ -147,6 +147,11 @@ async def test_real_services_mail_import_pages_body_seen_and_chat(tmp_path):
         await mail.read(message.id)
         assert not mail.summary(message.id).unread
         assert mail.status().unread_count == 101
+        status = mail.status()
+        read_ids = await mail.read_all(status.mail_account_id, status.uidvalidity, before_uid=status.sync_next)
+        assert len(read_ids) == 101
+        assert mail.status().unread_count == 0
+        assert not any(item.unread for item in (await mail.messages()).items)
         chat = app.state.chat
         await chat.sync_feed()
         assert len(await chat.get_messages('c')) == 2

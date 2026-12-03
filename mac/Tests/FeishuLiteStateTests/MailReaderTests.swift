@@ -29,9 +29,12 @@ private final class ReaderHTTP: URLProtocol {
     static var account = "reader-account"
     static var state = "online"
     static var unread = 321
+    static var bulkError: (status: Int, code: String)?
+    static var bulkReadIDs: [String] = []
     static func reset() {
         requests = []; held = []; holdPath = nil; first = [105,104,103]; next = [103,102,101]
         bodyCode = 200; bodyErrorCode = nil; readCode = 200; summaryCode = 200; pageCode = 200; account = "reader-account"; state = "online"; unread = 321
+        bulkError = nil; bulkReadIDs = []
     }
     static func release() { let work = held; held = []; holdPath = nil; work.forEach { $0() } }
     static func count(_ suffix: String) -> Int { requests.filter { $0.url!.path.hasSuffix(suffix) }.count }
@@ -46,7 +49,7 @@ private final class ReaderHTTP: URLProtocol {
         var payload: [String: Any]
         if path == "/mail/status" {
             payload = ["mail_account_id":Self.account,"address":"synthetic@example.invalid","state":Self.state,
-                       "generation":1,"uidvalidity":77,"last_sync_at":123,"unread_count":Self.unread,
+                       "generation":1,"uidvalidity":77,"sync_next":106,"last_sync_at":123,"unread_count":Self.unread,
                        "unread_stale":Self.state != "online","pending":[],"error":NSNull()]
         } else if path == "/mail/folders" {
             deliver(code: 200, data: Data(#"[{"id":"INBOX","name":"收件箱","delimiter":"/","flags":[],"selectable":true,"supported":true},{"id":"分类/中文","name":"分类/中文","delimiter":"/","flags":[],"selectable":false,"supported":false}]"#.utf8)); return
@@ -57,6 +60,12 @@ private final class ReaderHTTP: URLProtocol {
         } else if path.hasSuffix("/summary") {
             code = Self.summaryCode
             payload = Self.row(Int(path.split(separator: "/").dropLast().last!.replacingOccurrences(of: "mail-", with: "")) ?? 9)
+        } else if path == "/mail/messages/read-all" {
+            if let failure = Self.bulkError {
+                deliver(code: failure.status, data: try! JSONSerialization.data(withJSONObject: ["domain":"mail", "code":failure.code]))
+                return
+            }
+            payload = ["read_ids": Self.bulkReadIDs]
         } else if path.hasSuffix("/read") {
             code = Self.readCode
             payload = ["read_ids":[String(path.split(separator:"/").dropLast().last!)]]
@@ -108,6 +117,141 @@ private final class ReaderHTTP: URLProtocol {
 }
 
 @Suite(.serialized) @MainActor struct MailReaderTests {
+    private func publishMarkAllReadStatus(_ status: MailStatus, to mail: MailState) throws {
+        let payload: [String: Any] = [
+            "type": "mail.status", "account_id": status.mailAccountID as Any? ?? NSNull(),
+            "generation": status.generation, "folder_id": "INBOX", "read_ids": [], "deleted_ids": [], "reset": false,
+            "status": try JSONSerialization.jsonObject(with: BackendJSON.encoder.encode(status))
+        ]
+        mail.receive(try BackendJSON.decoder.decode(MailEvent.self, from: JSONSerialization.data(withJSONObject: payload)))
+    }
+
+    @Test func markAllReadKeepsConfirmationWatermarkAndAppliesAuthoritativeCount() async throws {
+        let (mail, preferences, suite) = await reader()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        await mail.waitForReaderWork()
+        await mail.selectMessage("mail-105")
+        mail.readError = "单封已读失败"
+        var status = try #require(mail.status)
+        let row = try #require(mail.selectedSummary)
+        let batch: [String: Any] = [
+            "id": "batch", "account_id": ReaderHTTP.account, "folder_id": "INBOX", "uidvalidity": 77,
+            "mode": "individual", "items": [ReaderHTTP.row(105)]
+        ]
+        status.pending = [try BackendJSON.decoder.decode(MailNotification.self, from: JSONSerialization.data(withJSONObject: batch))]
+        try publishMarkAllReadStatus(status, to: mail)
+        var invalidated: [String] = []
+        mail.onReadIDs = { ids, _ in invalidated.append(contentsOf: ids) }
+        #expect(mail.canMarkAllRead)
+        mail.requestMarkAllRead()
+        let target = try #require(mail.pendingMarkAllRead)
+        #expect(target.beforeUID == 106 && target.unreadCount == 321 && !target.unreadStale)
+        #expect(ReaderHTTP.count("/read-all") == 0)
+        status.syncNext = 107
+        status.unreadCount = 322
+        try publishMarkAllReadStatus(status, to: mail)
+        #expect(mail.pendingMarkAllRead == target)
+
+        ReaderHTTP.bulkReadIDs = [row.id]
+        ReaderHTTP.unread = 1
+        ReaderHTTP.holdPath = "/mail/messages/read-all"
+        defer { ReaderHTTP.release() }
+        let work = try #require(mail.confirmMarkAllRead())
+        try await waitReader { !ReaderHTTP.held.isEmpty }
+        #expect(mail.pendingMarkAllRead == nil && !mail.canMarkAllRead && !mail.canRefreshInbox)
+        #expect(mail.sidebarStatus(now: Date(timeIntervalSince1970: 123)).text == "正在标记已读…")
+        #expect(mail.confirmMarkAllRead() == nil)
+        let request = try #require(ReaderHTTP.requests.last)
+        #expect(request.httpMethod == "POST")
+        let stream = try #require(request.httpBodyStream)
+        stream.open()
+        defer { stream.close() }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let size = stream.read(&buffer, maxLength: buffer.count)
+        try #require(size > 0)
+        let bytes = Data(buffer.prefix(size))
+        let body = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        #expect(body["before_uid"] as? Int == 106 && body["uidvalidity"] as? Int == 77)
+        #expect(body["mail_account_id"] as? String == ReaderHTTP.account && body["folder"] as? String == "INBOX")
+        ReaderHTTP.release()
+        await work.value
+        #expect(mail.items.first?.unread == false && mail.selectedSummary?.unread == false)
+        #expect(mail.pending.isEmpty && invalidated == [row.id])
+        #expect(mail.readError == nil && mail.status?.unreadCount == 1)
+        #expect(mail.operation == nil && ReaderHTTP.count("/read-all") == 1)
+    }
+
+    @Test(arguments: ["cancel", "backend", "offline", "account", "uidvalidity", "generation"])
+    func markAllReadInvalidatesConfirmationOnIdentityOrConnectionChange(_ change: String) async throws {
+        let (mail, preferences, suite) = await reader()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        await mail.waitForReaderWork()
+        mail.requestMarkAllRead()
+        #expect(mail.pendingMarkAllRead != nil)
+        var status = try #require(mail.status)
+        switch change {
+        case "cancel": mail.cancelMarkAllRead()
+        case "backend": mail.backendChanged(ready: false)
+        default:
+            switch change {
+            case "offline": status.state = .offline
+            case "account": status.mailAccountID = nil; status.state = .unconfigured
+            case "uidvalidity": status.uidvalidity = 78
+            default: status.generation += 1
+            }
+            try publishMarkAllReadStatus(status, to: mail)
+        }
+        #expect(mail.pendingMarkAllRead == nil)
+        #expect(mail.confirmMarkAllRead() == nil)
+        #expect(ReaderHTTP.count("/read-all") == 0)
+        await mail.waitForReaderWork()
+    }
+
+    @Test(arguments: ["mailbox_readonly", "request_timeout", "disconnected", "seen_not_persisted"])
+    func markAllReadErrorsKeepServerCountAndShowSafeFailure(_ code: String) async throws {
+        let (mail, preferences, suite) = await reader()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        await mail.waitForReaderWork()
+        let readonly = code == "mailbox_readonly"
+        ReaderHTTP.bulkError = (readonly ? 403 : code == "request_timeout" ? 504 : 502, code)
+        ReaderHTTP.unread = 2
+        let statusRequests = ReaderHTTP.count("/mail/status")
+        mail.requestMarkAllRead()
+        await mail.confirmMarkAllRead()?.value
+        #expect(mail.errorMessage == MailAPIError(status: 502, code: code).localizedDescription)
+        #expect(mail.sidebarStatus(now: Date(timeIntervalSince1970: 123)).error == mail.errorMessage)
+        #expect(mail.status?.unreadCount == (readonly ? 321 : 2))
+        #expect(ReaderHTTP.count("/mail/status") == statusRequests + (readonly ? 0 : 1))
+        #expect(mail.canMarkAllRead && mail.items.contains(where: \.unread))
+    }
+
+    @Test func markAllReadAvailabilityAndEmailStatusFollowInboxHealth() async throws {
+        let (mail, preferences, suite) = await reader()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        await mail.waitForReaderWork()
+        let now = Date(timeIntervalSince1970: 123)
+        let original = try #require(mail.status)
+        let online = mail.sidebarStatus(now: now)
+        #expect(online.singleLine && online.detail == nil)
+        #expect(online.text == "synthetic@example.invalid · " + ChatTimeFormat.messageLabel(123, now: now))
+
+        mail.isRefreshingReader = true
+        #expect(!mail.canMarkAllRead)
+        mail.isRefreshingReader = false
+        for state in [MailConnectionState.online, .offline, .connecting, .credentialMissing, .authFailed, .unconfigured] {
+            var status = original
+            status.state = state
+            status.unreadCount = state == .online ? 0 : original.unreadCount
+            status.unreadStale = state != .online
+            if state == .unconfigured { status.mailAccountID = nil }
+            try publishMarkAllReadStatus(status, to: mail)
+            let row = mail.sidebarStatus(now: now)
+            #expect(!mail.canMarkAllRead)
+            if state == .credentialMissing || state == .authFailed { #expect(row.action?.title == "检查配置") }
+            if state == .offline || state == .connecting { #expect(!row.singleLine && row.detail != nil) }
+        }
+    }
+
     @Test func permanentBodyErrorExposesReasonAndNoRetry() async throws {
         let (mail,prefs,suite) = await reader(); defer { prefs.removePersistentDomain(forName:suite); mail.stopReader() }
         await mail.waitForReaderWork()

@@ -30,6 +30,10 @@ extension BackendClient {
         catch let error as MailAPIError where error.status == 404 || error.status == 410 { return nil }
     }
     func readMail(id: String) async throws -> MailReadResult { try await mailRequest("POST", ["mail", "messages", id, "read"]) }
+    func readAllMail(accountID: String, uidvalidity: Int, folder: String = "INBOX", beforeUID: Int? = nil) async throws -> MailReadResult {
+        let body = MailReadAllBody(mailAccountID: accountID, folder: folder, uidvalidity: uidvalidity, beforeUID: beforeUID)
+        return try await mailRequest("POST", ["mail", "messages", "read-all"], body: BackendJSON.encoder.encode(body))
+    }
     func syncMail(reconnect: Bool = false, wait: Bool = false) async throws -> MailStatus {
         try await mailRequest("POST", ["mail", "sync"], query: [URLQueryItem(name: "reconnect", value: String(reconnect)), URLQueryItem(name: "wait", value: String(wait))])
     }
@@ -52,4 +56,15 @@ private struct MailAckBody: Encodable {
     var uidvalidity: Int
     var batchID: String
     enum CodingKeys: String, CodingKey { case mailAccountID = "mail_account_id", uidvalidity, batchID = "batch_id" }
+}
+
+private struct MailReadAllBody: Encodable {
+    let mailAccountID: String
+    let folder: String
+    let uidvalidity: Int
+    let beforeUID: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case mailAccountID = "mail_account_id", folder, uidvalidity, beforeUID = "before_uid"
+    }
 }

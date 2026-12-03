@@ -40,7 +40,8 @@ import FeishuLiteCore
         if page != "unknown" {
             app.receiveStreamEvent(.status(BackendStatus(state: .online, features: page == "unsupported" ? [] : ["mail"])))
         }
-        let view = EmailWorkspace(mail: app.mail, notifications: app.mailNotifications, redetect: {},
+        let view = EmailWorkspace(mail: app.mail, notifications: app.mailNotifications,
+                                  notificationService: app.notifications, redetect: {},
                                   sidebarVisibility: .constant(.all), switcher: switcher(app))
         #expect(try await splitFrame(view) == Self.minimum)
     }

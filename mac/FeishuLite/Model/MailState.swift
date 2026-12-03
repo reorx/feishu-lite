@@ -1,12 +1,20 @@
 import Foundation
 import FeishuLiteCore
 
+struct MailMarkAllReadTarget: Equatable {
+    let accountID: String
+    let uidvalidity: Int
+    let beforeUID: Int?
+    let unreadCount: Int
+    let unreadStale: Bool
+}
+
 /// 常驻邮箱状态；配置界面不持有网络任务、SSE 或恢复密码。
 @MainActor
 @Observable
 final class MailState: CustomReflectable {
     enum Capability: Equatable { case unknown, supported, unsupported }
-    enum Operation: Equatable { case testing, saving, removing, syncing }
+    enum Operation: Equatable { case testing, saving, removing, syncing, markingAllRead }
     enum BodyLoadState: Equatable { case idle, loading, loaded(MailBody), failed(String) }
 
     private(set) var capability: Capability = .unknown
@@ -14,6 +22,7 @@ final class MailState: CustomReflectable {
     private(set) var isBackendReady = false
     private(set) var isStreamConnected = false
     private(set) var operation: Operation?
+    private(set) var pendingMarkAllRead: MailMarkAllReadTarget?
     private(set) var connectionTest: MailConnectionTest?
     private(set) var errorMessage: String?
     private(set) var credentialIssue: MailKeychainError?
@@ -55,6 +64,10 @@ final class MailState: CustomReflectable {
         return .email(accountID: accountID, folderID: selectedFolderID, messageID: selectedMessageID)
     }
     var canSubmit: Bool { capability == .supported && isBackendReady && operation == nil }
+    var canMarkAllRead: Bool {
+        canSubmit && !isRefreshingReader && !isPaging && !isReading && status?.state == .online
+            && (status?.unreadCount ?? 0) > 0 && readerIdentity != nil
+    }
     var hasValidInput: Bool {
         let parts = addressInput.split(separator: "@", omittingEmptySubsequences: false)
         return parts.count == 2 && parts.allSatisfy { !$0.isEmpty } && addressInput.count <= 512
@@ -123,6 +136,7 @@ final class MailState: CustomReflectable {
 
     /// 每次 supervisor 状态变化使旧进程请求失效；密码/一次性读取记录保留在 App 内存。
     func backendChanged(ready: Bool) {
+        cancelMarkAllRead()
         stopReader()
         invalidateReaderConnection()
         readerGeneration = 0
@@ -196,7 +210,10 @@ final class MailState: CustomReflectable {
         } else {
             guard event.accountID == status?.mailAccountID,
                   event.uidvalidity == status?.uidvalidity else { return }
-            if readerGeneration != event.generation { invalidateReaderConnection() }
+            if readerGeneration != event.generation {
+                cancelMarkAllRead()
+                invalidateReaderConnection()
+            }
             generationBaseline = event.generation
             readerGeneration = event.generation
             revision += 1
@@ -207,6 +224,7 @@ final class MailState: CustomReflectable {
                 pending.append(batch)
             }
             if event.reset {
+                cancelMarkAllRead()
                 pending = []
                 resetReader()
                 clearSelection()
@@ -236,6 +254,10 @@ final class MailState: CustomReflectable {
               new.mailAccountID.map({ !retiredAccounts.contains($0) }) ?? true else { return }
         let old = status
         let oldReaderGeneration = readerGeneration
+        if old?.mailAccountID != new.mailAccountID || old?.uidvalidity != new.uidvalidity
+            || oldReaderGeneration != new.generation || new.state != .online {
+            cancelMarkAllRead()
+        }
         generationBaseline = new.generation
         readerGeneration = new.generation
         if status?.mailAccountID != new.mailAccountID {
@@ -283,7 +305,8 @@ final class MailState: CustomReflectable {
     }
 
     func removePendingMembers(_ ids: [String]) {
-        for i in pending.indices { pending[i].items.removeAll { ids.contains($0.id) } }
+        let removed = Set(ids)
+        for i in pending.indices { pending[i].items.removeAll { removed.contains($0.id) } }
         pending.removeAll { $0.items.isEmpty }
     }
 
@@ -496,6 +519,48 @@ final class MailState: CustomReflectable {
     }
     func retryCredentialCleanup() async {
         for id in pendingCredentialDeletions.sorted() { deleteCredential(id) }
+    }
+
+    func requestMarkAllRead() {
+        guard pendingMarkAllRead == nil, canMarkAllRead, let status, let identity = readerIdentity else { return }
+        pendingMarkAllRead = MailMarkAllReadTarget(accountID: identity.accountID, uidvalidity: identity.uidvalidity,
+                                                  beforeUID: status.syncNext, unreadCount: status.unreadCount,
+                                                  unreadStale: status.unreadStale)
+    }
+
+    func cancelMarkAllRead() { pendingMarkAllRead = nil }
+
+    /// Consume the confirmation synchronously before SwiftUI dismisses the dialog.
+    @discardableResult
+    func confirmMarkAllRead() -> Task<Void, Never>? {
+        guard let target = pendingMarkAllRead else { return nil }
+        cancelMarkAllRead()
+        guard canMarkAllRead, let identity = readerIdentity, identity.accountID == target.accountID,
+              identity.uidvalidity == target.uidvalidity, let client = connection.client,
+              let token = begin(.markingAllRead) else { return nil }
+        return Task {
+            defer {
+                finish(token)
+                reevaluateViewing()
+            }
+            do {
+                let result = try await client.readAllMail(accountID: target.accountID, uidvalidity: target.uidvalidity,
+                                                          beforeUID: target.beforeUID)
+                guard isCurrent(token), readerIdentity == identity else { return }
+                applyReadIDs(result.readIDs)
+                await refreshStatus()
+            } catch {
+                guard isCurrent(token), readerIdentity == identity else { return }
+                let message = safeMessage(error)
+                errorMessage = message
+                if (error as? MailAPIError)?.code != "mailbox_readonly" {
+                    await refreshStatus()
+                    guard isCurrent(token), readerIdentity == identity else { return }
+                    errorMessage = message
+                    await refreshReader()
+                }
+            }
+        }
     }
 
     func sync(reconnect: Bool = false) async {

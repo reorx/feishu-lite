@@ -1,4 +1,5 @@
 """Synthetic asyncio IMAP peer, deliberately independent of the client library."""
+
 import asyncio
 import re
 import ssl
@@ -78,7 +79,10 @@ class ScriptedIMAP:
                 for flags, name in [(b'()', 'inbox'), (b'(\\Noselect)', '目录'), (b'()', '目录/归档')]:
                     await self.send(writer, b'* LIST ' + flags + b' "/" "' + encode(name) + b'"\r\n')
             elif command in (b'SELECT', b'EXAMINE'):
-                await self.send(writer, b'* 3 EXISTS\r\n* FLAGS (\\Seen \\Flagged)\r\n* OK [UIDVALIDITY 77] generation\r\n* OK [UIDNEXT 23] next\r\n* OK [UNSEEN 99] sequence not count\r\n* OK [PERMANENTFLAGS (\\Seen \\Flagged \\*)] flags\r\n')
+                await self.send(
+                    writer,
+                    b'* 3 EXISTS\r\n* FLAGS (\\Seen \\Flagged)\r\n* OK [UIDVALIDITY 77] generation\r\n* OK [UIDNEXT 23] next\r\n* OK [UNSEEN 99] sequence not count\r\n* OK [PERMANENTFLAGS (\\Seen \\Flagged \\*)] flags\r\n',
+                )
                 mode = b'READ-ONLY' if self.readonly or command == b'EXAMINE' else b'READ-WRITE'
                 await self.send(writer, tag + b' OK [' + mode + b'] selected\r\n')
                 continue
@@ -92,7 +96,7 @@ class ScriptedIMAP:
                 if action == b'SEARCH':
                     self.events['search'].set()
                     if self.scenario == 'search_delay':
-                        await asyncio.sleep(.15)
+                        await asyncio.sleep(0.15)
                     if b'UNSEEN' in uid_args:
                         uids = [uid for uid, flags in self.flags.items() if b'\\Seen' not in flags]
                     elif b'UID' in uid_args:
@@ -123,11 +127,14 @@ class ScriptedIMAP:
                     if self.scenario == 'store_failed':
                         await self.send(writer, tag + b' NO cannot write\r\n')
                         continue
-                    uid = int(uid_args.split()[0])
-                    if self.scenario == 'store_disappeared':
-                        self.flags.pop(uid, None)
-                    elif uid in self.flags and self.scenario != 'store_noop':
-                        self.flags[uid].add(b'\\Seen')
+                    for part in uid_args.split()[0].split(b','):
+                        start, _, end = part.partition(b':')
+                        first, last = sorted((int(start), int(end or start)))
+                        for uid in [uid for uid in self.flags if first <= uid <= last]:
+                            if self.scenario == 'store_disappeared':
+                                self.flags.pop(uid)
+                            elif self.scenario != 'store_noop':
+                                self.flags[uid].add(b'\\Seen')
             elif command == b'LOGOUT':
                 self.events['logout'].set()
                 await self.send(writer, b'* BYE closing\r\n' + tag + b' OK logout\r\n')

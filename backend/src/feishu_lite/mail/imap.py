@@ -1,4 +1,5 @@
 """Async INBOX-only adapter. No scheduling, SQLite, SSE or account lifecycle."""
+
 import re
 import imaplib
 from datetime import datetime
@@ -180,8 +181,7 @@ class ImapAdapter(ImapExecutor):
 
     def _mark_seen(self, key):
         self._require_key(key)
-        if self.selected.readonly or not {'\\seen', '\\*'}.intersection(f.lower() for f in self.selected.permanent_flags):
-            raise MailError('mailbox_readonly')
+        self._require_seen_writable()
         # A tagged OK for UID STORE of an absent UID is also legal: first
         # establish presence; C3 reconciles UNSEEN after a successful STORE.
         if key.uid not in self._search(['UID', str(key.uid)], 'INBOX'):
@@ -195,3 +195,21 @@ class ImapAdapter(ImapExecutor):
         if b'\\SEEN' not in {flag.upper() for flag in flags[key.uid]}:
             raise MailError('seen_not_persisted')
         return None
+
+    async def mark_seen_batch(self, uidvalidity, uids, *, folder='INBOX'):
+        return await self.submit(lambda: self._mark_seen_batch(uidvalidity, uids, folder), priority=0)
+
+    def _mark_seen_batch(self, uidvalidity, uids, folder):
+        self._require_inbox(folder)
+        if uidvalidity != self.selected.uidvalidity:
+            raise MailError('stale_message')
+        ids = _uids(uids)
+        if ids:
+            self._require_seen_writable()
+            self.client.add_flags(ids, ['\\Seen'], silent=True)
+
+    def _require_seen_writable(self):
+        if self.selected.readonly or not {'\\seen', '\\*'}.intersection(
+            f.lower() for f in self.selected.permanent_flags
+        ):
+            raise MailError('mailbox_readonly')
